@@ -1,7 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { courses } from "./data/courses";
 import Navbar from "./components/Navbar";
 import Swal from "sweetalert2";
 import { supabase } from "./supabaseClient";
@@ -20,6 +19,16 @@ const majorTranslations = {
   "architecture": "สถาปัตยกรรม"
 };
 
+// ตรวจว่ารูปโหลดได้จริงหรือไม่ (กันขึ้นรูปแตกเมื่อยังไม่มีตารางเรียน)
+// eslint-disable-next-line no-unused-vars
+const imageExists = (url) =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    img.src = url;
+  });
+
 export default function ProfilePage() {
   const navigate = useNavigate();
   const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
@@ -31,6 +40,8 @@ export default function ProfilePage() {
   const [isDeleting, setIsDeleting]           = useState(null);
   const [selectedCourses, setSelectedCourses] = useState([]);
   const [isDeletingAll, setIsDeletingAll]     = useState(false);
+  const [loadingCourses, setLoadingCourses]   = useState(true);
+  const [loadError, setLoadError]             = useState("");
   const [isMobile, setIsMobile]               = useState(window.innerWidth <= 992);
 
   useEffect(() => {
@@ -48,7 +59,7 @@ export default function ProfilePage() {
     const username  = localStorage.getItem("userName")      || "";
     
     setStudentInfo({
-      name:    firstName ? `${firstName} ${lastName}` : "นักศึกษา LearnHub",
+      name:    firstName ? `${firstName} ${lastName}` : "นักศึกษา เทคโนโลยีวิชาชีพท่าบ่อ",
       major:   majorTranslations[major] || major || "ทั่วไป",
       rawMajor: major, // เก็บค่าดิบไว้ใช้แปลเป็นภาษาไทยในชื่อไฟล์
       level, 
@@ -56,58 +67,144 @@ export default function ProfilePage() {
       username
     });
     
-    const fetch_ = async () => {
-      if (!username) return;
+    // ดึงรหัสวิชาที่ลงทะเบียนจาก enrollments แล้วไปเอารายละเอียดจากตาราง courses (ฐานข้อมูลหลัก)
+    const fetchMyCourses = async () => {
+      if (!username) { setLoadingCourses(false); return; }
       try {
-        const { data, error } = await supabase.from("enrollments").select("course_id").eq("username", username);
+        setLoadingCourses(true);
+        const { data: enrolled, error } = await supabase
+          .from("enrollments")
+          .select("course_id")
+          .eq("username", username);
         if (error) throw error;
-        if (data) {
-          const ids = data.map(d => d.course_id);
-          setMyCourses(courses.filter(c => ids.includes(c.id)));
-          localStorage.setItem("registeredCourses", JSON.stringify(ids));
+
+        const ids = (enrolled || []).map((d) => d.course_id);
+        localStorage.setItem("registeredCourses", JSON.stringify(ids));
+
+        if (ids.length === 0) {
+          setMyCourses([]);
+          setLoadError("");
+          return;
         }
-      // eslint-disable-next-line no-unused-vars
+
+        const { data: rows, error: courseErr } = await supabase
+          .from("courses")
+          .select("id, subject, subject_code, teacher, color")
+          .in("id", ids);
+        if (courseErr) throw courseErr;
+
+        // เรียงตามลำดับที่ลงทะเบียน และข้ามวิชาที่ถูกลบออกจากระบบแล้ว
+        const byId = new Map((rows || []).map((c) => [c.id, c]));
+        setMyCourses(ids.map((id) => byId.get(id)).filter(Boolean));
+        setLoadError("");
       } catch (err) {
-        const saved = localStorage.getItem("registeredCourses");
-        if (saved) setMyCourses(courses.filter(c => JSON.parse(saved).includes(c.id)));
+        console.error("Error fetching my courses:", err.message);
+        setLoadError("โหลดรายวิชาไม่สำเร็จ กรุณารีเฟรชหน้านี้อีกครั้ง");
+      } finally {
+        setLoadingCourses(false);
       }
     };
-    fetch_();
+    fetchMyCourses();
   }, [isLoggedIn]);
 
-  // 📅 ฟังก์ชันสำหรับกดดูตารางเรียนแบบ Dynamic (อิงตามระดับชั้นและสาขา)
- // 📅 ฟังก์ชันสำหรับกดดูตารางเรียนแบบ Dynamic (รองรับ ปวช. 101-301 และ ปวส. 1001-1002)
-  // 📅 ฟังก์ชันสำหรับกดดูตารางเรียนแบบ Dynamic (เวอร์ชันตัดเลขท้ายออก เพื่อให้คุณครูตั้งชื่อไฟล์ง่ายที่สุด)
-  const handleViewSchedule = () => {
-    const currentLevel = studentInfo.level || "ปวช.1"; 
-    const currentMajorTh = studentInfo.major || "ทั่วไป"; 
-    
-    // 🔗 ระบบจะดึงชื่อสาขาตรง ๆ มาต่อท้าย เช่น /images/ตารางเรียนปวช.1/เทคโนโลยีธุรกิจดิจิทัล.png
-    const scheduleImagePath = `/images/ตารางเรียน${currentLevel}/${currentMajorTh}.png`;
-
-    Swal.fire({
-      title: `📅 ตารางเรียนชั้น ${currentLevel}`,
-      text: `สาขาวิชา${currentMajorTh}`,
-      imageUrl: scheduleImagePath,
-      imageAlt: `ตารางเรียน ${currentLevel} ${currentMajorTh}`,
-      imageWidth: 550,
-      imageHeight: 380,
-      customClass: {
-        image: 'object-contain rounded-lg border border-slate-200'
-      },
-      showCancelButton: true,
-      confirmButtonColor: "#64748b", 
-      cancelButtonColor: "#2563eb",  
-      confirmButtonText: "❌ ปิดหน้าต่าง",
-      cancelButtonText: "🔗 เปิดรูปภาพขนาดเต็ม",
-      allowOutsideClick: true,
-      allowEscapeKey: true
-    }).then((result) => {
-      if (result.dismiss === Swal.DismissReason.cancel) {
-        window.open(scheduleImagePath, '_blank');
-      }
-    });
+  // 📅 ดูตารางเรียนของฉัน: ดึงรูปจากตาราง class_schedules (อัปโหลดผ่านหน้า ScheduleManager)
+  // ลำดับการค้นหา: สาขาของนักเรียน → "all" (ทุกสาขาในชั้นนั้น) → รูปเดิมในโฟลเดอร์ /images (ใช้สำรอง)
+ // 📅 ดูตารางเรียนของฉัน: ดึงรูปจากตาราง class_schedules
+const handleViewSchedule = async () => {
+  const currentLevel = studentInfo.level || "ปวช.1";
+  
+  // แปลงชื่อภาษาไทยกลับเป็นคีย์อังกฤษเพื่อเทียบกับฐานข้อมูลโดยเฉพาะ
+  const thaiToKeyMap = {
+    "ช่างยนต์": "automotive",
+    "ช่างไฟฟ้า": "electrical",
+    "ช่างอิเล็กทรอนิกส์": "electronics",
+    "เทคโนโลยีธุรกิจดิจิทัล": "digital-business",
+    "ธุรกิจสถานพยาบาล": "hospital-business",
+    "การท่องเที่ยว": "tourism",
+    "การโรงแรม": "hotel",
+    "การตลาด": "marketing",
+    "การบัญชี": "accounting",
+    "อาหารและโภชนาการ": "food-nutrition",
+    "สถาปัตยกรรม": "architecture"
   };
+
+  const currentMajorTh = studentInfo.major || "ช่างยนต์";
+  const mappedKey = thaiToKeyMap[currentMajorTh] || studentInfo.rawMajor || "automotive";
+
+  // รวมคำค้นหาทั้งคีย์อังกฤษที่แมปแล้ว, ค่าดิบ, ชื่อไทย และ all
+  const majorCandidates = [
+    mappedKey,
+    studentInfo.rawMajor,
+    currentMajorTh,
+    "all"
+  ].filter(Boolean);
+
+  console.log("=== รายชื่อที่จะใช้ค้นหาใน Supabase ===", majorCandidates);
+
+  Swal.fire({ title: "กำลังโหลดตารางเรียน...", allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+  try {
+    const { data, error } = await supabase
+      .from("class_schedules")
+      .select("image_url, major, updated_at")
+      .eq("level", currentLevel)
+      .in("major", majorCandidates);
+
+    if (error) throw error;
+
+    console.log("ผลลัพธ์จาก Supabase:", data);
+
+    const list = data || [];
+    const row =
+      list.find((r) => r.major === mappedKey) ||
+      list.find((r) => r.major === studentInfo.rawMajor) ||
+      list.find((r) => r.major === currentMajorTh) ||
+      list.find((r) => r.major === "all");
+
+    if (row?.image_url) {
+      Swal.fire({
+        title: `📅 ตารางเรียนชั้น ${currentLevel}`,
+        text: `สาขาวิชา${currentMajorTh}`,
+        imageUrl: row.image_url,
+        imageAlt: `ตารางเรียน ${currentLevel}`,
+        imageWidth: 550,
+        imageHeight: 380,
+        customClass: {
+          image: 'object-contain rounded-lg border border-slate-200'
+        },
+        footer: row.updated_at
+          ? `อัปเดตล่าสุด ${new Date(row.updated_at).toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric" })}`
+          : undefined,
+        showCancelButton: true,
+        confirmButtonColor: "#64748b",
+        cancelButtonColor: "#2563eb",
+        confirmButtonText: "❌ ปิดหน้าต่าง",
+        cancelButtonText: "🔗 เปิดรูปภาพขนาดเต็ม",
+        allowOutsideClick: true,
+        allowEscapeKey: true
+      }).then((result) => {
+        if (result.dismiss === Swal.DismissReason.cancel) {
+          window.open(row.image_url, '_blank');
+        }
+      });
+    } else {
+      Swal.fire({
+        icon: "info",
+        title: "ยังไม่มีตารางเรียนในระบบ",
+        text: `ชั้น ${currentLevel} สาขา${currentMajorTh} ยังไม่ได้อัปโหลดตารางเรียนในฐานข้อมูล`,
+        confirmButtonText: "ตกลง"
+      });
+    }
+  } catch (err) {
+    console.error("Error fetching schedule:", err.message);
+    Swal.fire({
+      icon: "error",
+      title: "เกิดข้อผิดพลาด",
+      text: `ไม่สามารถโหลดตารางเรียนได้: ${err.message}`,
+      confirmButtonText: "ตกลง"
+    });
+  }
+};
 
   const handleUnenroll = (course) => {
     Swal.fire({
@@ -185,7 +282,7 @@ export default function ProfilePage() {
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingLeft: 12 }}>
             <span style={{ background: "#f1f5f9", color: "#64748b", padding: "2px 8px", borderRadius: 4, fontSize: 12, fontWeight: 600 }}>
-              {course.subjectCode}
+              {course.subject_code || course.id}
             </span>
             <span style={{ color: course.color || "#2563eb", fontSize: 12, fontWeight: 600 }}>
               {course.teacher}
@@ -230,7 +327,7 @@ export default function ProfilePage() {
             {course.subject}
           </span>
         </div>
-        <span style={{ fontSize: 12, color: "#64748b", fontWeight: 600, whiteSpace: "nowrap" }}>{course.subjectCode}</span>
+        <span style={{ fontSize: 12, color: "#64748b", fontWeight: 600, whiteSpace: "nowrap" }}>{course.subject_code || course.id}</span>
         <span title={course.teacher} style={{ fontSize: 13, color: course.color || "#2563eb", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {course.teacher}
         </span>
@@ -328,7 +425,15 @@ export default function ProfilePage() {
             <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>ลงทะเบียนแล้วทั้งหมด {myCourses.length} วิชา</p>
           </div>
 
-          {myCourses.length === 0 ? (
+          {loadingCourses ? (
+            <p style={{ textAlign: "center", padding: "40px 0", color: "#64748b", fontSize: 14, background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0" }}>
+              กำลังโหลดรายวิชาของคุณ...
+            </p>
+          ) : loadError ? (
+            <p style={{ textAlign: "center", padding: "40px 20px", color: "#b91c1c", fontSize: 14, background: "#fef2f2", borderRadius: 16, border: "1px solid #fecaca" }}>
+              {loadError}
+            </p>
+          ) : myCourses.length === 0 ? (
             <div style={{ background: "#fff", borderRadius: 16, border: "1px dashed #cbd5e1", padding: "60px 20px", textAlign: "center" }}>
               <span style={{ fontSize: 44, display: "block", marginBottom: 14 }}>📚</span>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: "#475569", marginBottom: 8 }}>ยังไม่มีวิชาที่ลงทะเบียน</h3>

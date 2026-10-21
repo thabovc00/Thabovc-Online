@@ -13,7 +13,7 @@ import RegisterTeacher from "./components/RegisterTeacher"; // เพิ่ม�
 import ProfilePage from "./ProfilePage";
 import TeacherProfilePage from "./TeacherProfilePage"; // เพิ่มการนำเข้า TeacherProfilePage
 import ScheduleTable from "./ScheduleTable"; // เพิ่มการนำเข้า ScheduleTable
-
+import DepartmentPage from "./DepartmentPage"; // เพิ่มการนำเข้า DepartmentPage
 function App() {
   return (
     <BrowserRouter>
@@ -35,6 +35,7 @@ function App() {
         <Route path="/schedule" element={<ScheduleTable />} />
         <Route path="/exam-midterm" element={<ExamMidterm />} /> {/* เพิ่มเส้นทางสำหรับ ExamMidterm */}
         <Route path="/exam-final" element={<ExamFinal />} /> {/* เพิ่มเส้นทางสำหรับ ExamFinal */}
+        <Route path="/department/:slug" element={<DepartmentPage />} /> {/* เพิ่มเส้นทางสำหรับ DepartmentPage */}
         {/* หน้าข้อมูลส่วนตัว */}
         <Route path="/profile" element={<ProfilePage />} /> 
         

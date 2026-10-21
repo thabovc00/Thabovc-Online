@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { supabase } from '../supabaseClient'; 
+import { getDepartmentPath } from '../data/majors';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
@@ -154,7 +155,7 @@ const Login = () => {
               fetchEnrollmentsPromise,
               new Promise(resolve => setTimeout(resolve, 400))
             ]);
-            navigate('/courses', { replace: true });
+            navigate(getDepartmentPath(userData.category, userData.level), { replace: true });
           });
 
         } else {

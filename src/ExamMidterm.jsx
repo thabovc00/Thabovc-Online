@@ -1,47 +1,46 @@
-/* eslint-disable react-hooks/set-state-in-effect */
-import { useState, useEffect } from "react";
+/* ExamMidterm.jsx */
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { supabase } from "./supabaseClient";
 import Swal from "sweetalert2";
 
-// โครงสร้างสาขาและชั้นปีของวิทยาลัย
 const BRANCH_STRUCTURE = [
-  { branch: "ช่างยนต์", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1", "ปวส.2"] },
-  { branch: "ช่างไฟฟ้ากำลัง", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1"] },
-  { branch: "การจัดการธุรกิจสถานพยาบาล", years: ["ปวช.1", "ปวช.2"] },
-  { branch: "การบัญชี", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1"] },
-  { branch: "เทคโนโลยีธุรกิจดิจิทัล", years: ["ปวช.1", "ปวช.2"] },
+  { branch: "ช่างยนต์", icon: "⚙", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1", "ปวส.2"] },
+  { branch: "ช่างไฟฟ้ากำลัง", icon: "⚡", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1"] },
+  { branch: "การจัดการธุรกิจสถานพยาบาล", icon: "🏥", years: ["ปวช.1", "ปวช.2"] },
+  { branch: "การบัญชี", icon: "📊", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1"] },
+  { branch: "เทคโนโลยีธุรกิจดิจิทัล", icon: "💻", years: ["ปวช.1", "ปวช.2"] },
 ];
 
-const PRIMARY_COLOR = "#0284c7"; // สีฟ้ากลางภาค
+const PRIMARY_COLOR = "#0284c7"; // สีฟ้าสำหรับกลางภาค
 
 export default function ExamMidterm() {
   const navigate = useNavigate();
 
-  // Navigation Steps
   const [step, setStep] = useState(1);
   const [selectedBranch, setSelectedBranch] = useState(null);
   const [selectedYear, setSelectedYear] = useState(null);
-
-  // Exam Data State
   const [exams, setExams] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Form State (สำหรับครูเพิ่ม/แก้ไขรายวิชา)
-  const [subjectName, setSubjectName] = useState("");
-  const [examLink, setExamLink] = useState("");
+  // ฟอร์มสำหรับเพิ่มรายวิชาใหม่
+  const [newSubject, setNewSubject] = useState("");
+  const [newLink, setNewLink] = useState("");
+
+  // สถานะสำหรับการแก้ไขแบบ Inline
   const [editingId, setEditingId] = useState(null);
+  const [editSubject, setEditSubject] = useState("");
+  const [editLink, setEditLink] = useState("");
 
-  // ตรวจสอบสิทธิ์ผู้ใช้
   const userRole = localStorage.getItem("userRole") || "student";
   const isTeacher = userRole === "teacher";
 
-  // ดึงข้อมูลรายวิชาสอบกลางภาคจาก Supabase
-  const fetchExams = async () => {
+  const fetchExams = useCallback(async () => {
     if (!selectedBranch || !selectedYear) return;
+    setLoading(true);
     try {
-      setLoading(true);
       const { data, error } = await supabase
         .from("exam_midterm")
         .select("*")
@@ -53,140 +52,128 @@ export default function ExamMidterm() {
       setExams(data || []);
     } catch (err) {
       console.error("Error fetching exams:", err.message);
+      Swal.fire({ icon: "error", title: "โหลดข้อมูลไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง", confirmButtonColor: PRIMARY_COLOR });
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedBranch, selectedYear]);
 
   useEffect(() => {
-    if (step === 3) {
-      fetchExams();
-    }
-  }, [step, selectedBranch, selectedYear]);
+    if (step === 3) fetchExams();
+  }, [step, fetchExams]);
 
-  // บันทึก / อัปเดต รายวิชาสอบ (เฉพาะครู)
-  const handleSaveSubject = async (e) => {
+  // ฟังก์ชันเพิ่มวิชาใหม่
+  const handleAddSubject = async (e) => {
     e.preventDefault();
+    if (!isTeacher) return;
 
-    let cleanLink = examLink.trim();
-    const cleanSubject = subjectName.trim();
+    const cleanSubject = newSubject.trim();
+    let cleanLink = newLink.trim();
 
     if (!cleanSubject || !cleanLink) {
-      Swal.fire("กรอกข้อมูลไม่ครบ", "กรุณาระบุทั้งชื่อวิชาและลิงก์ข้อสอบ", "warning");
+      Swal.fire({ icon: "warning", title: "กรอกข้อมูลไม่ครบ", text: "กรุณาระบุชื่อวิชาและลิงก์ข้อสอบ", confirmButtonColor: PRIMARY_COLOR });
       return;
     }
 
-    if (!cleanLink.startsWith("http://") && !cleanLink.startsWith("https://")) {
-      cleanLink = "https://" + cleanLink;
-    }
+    if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
 
     try {
-      Swal.showLoading();
+      setSaving(true);
+      const { error } = await supabase.from("exam_midterm").insert([{
+        branch: selectedBranch,
+        year: selectedYear,
+        subject_name: cleanSubject,
+        link: cleanLink,
+      }]);
 
-      if (editingId) {
-        // กรณีแก้ไขวิชาเดิม
-        const { error } = await supabase
-          .from("exam_midterm")
-          .update({
-            subject_name: cleanSubject,
-            link: cleanLink,
-          })
-          .eq("id", editingId);
+      if (error) throw error;
 
-        if (error) throw error;
-        Swal.fire({ icon: "success", title: "แก้ไขข้อสอบเรียบร้อย", timer: 1500, showConfirmButton: false });
-      } else {
-        // เช็กก่อนว่ามีวิชานี้ใน สาขา + ชั้นปี นี้แล้วหรือยัง
-        const { data: existing, error: checkError } = await supabase
-          .from("exam_midterm")
-          .select("id")
-          .eq("branch", selectedBranch)
-          .eq("year", selectedYear)
-          .eq("subject_name", cleanSubject)
-          .maybeSingle();
-
-        if (checkError) throw checkError;
-
-        if (existing) {
-          const { error: updateError } = await supabase
-            .from("exam_midterm")
-            .update({ link: cleanLink })
-            .eq("id", existing.id);
-
-          if (updateError) throw updateError;
-        } else {
-          const { error: insertError } = await supabase
-            .from("exam_midterm")
-            .insert([
-              {
-                branch: selectedBranch,
-                year: selectedYear,
-                subject_name: cleanSubject,
-                link: cleanLink,
-              },
-            ]);
-
-          if (insertError) throw insertError;
-        }
-
-        Swal.fire({ icon: "success", title: "บันทึกข้อสอบเรียบร้อย", timer: 1500, showConfirmButton: false });
-      }
-
-      setSubjectName("");
-      setExamLink("");
-      setEditingId(null);
+      await Swal.fire({ icon: "success", title: "เพิ่มข้อสอบเรียบร้อย", timer: 1200, showConfirmButton: false });
+      setNewSubject("");
+      setNewLink("");
       fetchExams();
     } catch (err) {
-      console.error("Save exam error:", err);
-      Swal.fire("เกิดข้อผิดพลาดในการบันทึก", err.message || "ไม่สามารถบันทึกข้อมูลได้", "error");
+      Swal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
+    } finally {
+      setSaving(false);
     }
   };
 
-  // เตรียมข้อมูลขึ้นฟอร์มเพื่อแก้ไข
-  const handleEditClick = (item) => {
+  // เปิดโหมดแก้ไข Inline
+  const startEditing = (item) => {
     setEditingId(item.id);
-    setSubjectName(item.subject_name);
-    setExamLink(item.link);
+    setEditSubject(item.subject_name);
+    setEditLink(item.link);
   };
 
-  // ยกเลิกการแก้ไข
-  const handleCancelEdit = () => {
+  // ยกเลิกการแก้ไข Inline
+  const cancelEditing = () => {
     setEditingId(null);
-    setSubjectName("");
-    setExamLink("");
+    setEditSubject("");
+    setEditLink("");
   };
 
-  // ลบรายวิชาสอบ
+  // บันทึกการแก้ไข Inline
+  const handleUpdateSubject = async (e, id) => {
+    e.preventDefault();
+    if (!isTeacher) return;
+
+    const cleanSubject = editSubject.trim();
+    let cleanLink = editLink.trim();
+
+    if (!cleanSubject || !cleanLink) {
+      Swal.fire({ icon: "warning", title: "กรอกข้อมูลไม่ครบ", text: "กรุณาระบุชื่อวิชาและลิงก์ข้อสอบ", confirmButtonColor: PRIMARY_COLOR });
+      return;
+    }
+
+    if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
+
+    try {
+      setSaving(true);
+      const { error } = await supabase
+        .from("exam_midterm")
+        .update({ subject_name: cleanSubject, link: cleanLink })
+        .eq("id", id);
+
+      if (error) throw error;
+
+      await Swal.fire({ icon: "success", title: "แก้ไขข้อมูลเรียบร้อย", timer: 1200, showConfirmButton: false });
+      cancelEditing();
+      fetchExams();
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "แก้ไขไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDelete = async (id) => {
+    if (!isTeacher) return;
     const result = await Swal.fire({
       title: "ยืนยันการลบ?",
-      text: "ต้องการลบวิชาสอบนี้ใช่หรือไม่",
+      text: "รายการข้อสอบนี้จะถูกลบออกจากระบบ",
       icon: "warning",
       showCancelButton: true,
-      confirmButtonColor: "#ef4444",
-      confirmButtonText: "ลบวิชาสอบ",
+      confirmButtonColor: "#DC2626",
+      confirmButtonText: "ลบ",
       cancelButtonText: "ยกเลิก",
     });
 
-    if (result.isConfirmed) {
-      try {
-        const { error } = await supabase.from("exam_midterm").delete().eq("id", id);
-        if (error) throw error;
-
-        Swal.fire({ icon: "success", title: "ลบวิชาสอบแล้ว", timer: 1200, showConfirmButton: false });
-        fetchExams();
-      } catch (err) {
-        Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
-      }
+    if (!result.isConfirmed) return;
+    try {
+      const { error } = await supabase.from("exam_midterm").delete().eq("id", id);
+      if (error) throw error;
+      fetchExams();
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "ลบไม่สำเร็จ", confirmButtonColor: PRIMARY_COLOR });
     }
   };
 
-  // การย้อนกลับ
   const handleBack = () => {
     if (step === 3) {
       setStep(2);
       setSelectedYear(null);
-      handleCancelEdit();
+      cancelEditing();
     } else if (step === 2) {
       setStep(1);
       setSelectedBranch(null);
@@ -195,210 +182,341 @@ export default function ExamMidterm() {
     }
   };
 
+  const currentBranchData = BRANCH_STRUCTURE.find((b) => b.branch === selectedBranch);
+
   return (
-      <div style={{ backgroundColor: "#f8fafc", minHeight: "100vh", fontFamily: "'Sarabun', sans-serif" }}>
-        <Navbar />
-  
-        {/* Header */}
-        <section style={{ padding: "40px 24px 10px", textAlign: "center" }}>
-          <div style={{ display: "inline-block", background: "#0f172a", color: "#fff", padding: "6px 20px", borderRadius: "100px", fontSize: "13px", fontWeight: "700", marginBottom: "12px" }}>
-            📝 ระบบสอบปลายภาค {isTeacher && "• (โหมดอาจารย์ผู้สอน)"}
+    <div className="exam-app">
+      <style>{`
+  /* ดึงฟอนต์ Prompt (อ่านง่าย เด่น มีหัวชัดเจน) และ Sarabun มาใช้งาน */
+  @import url('https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap');
+
+  .exam-app {
+    min-height: 100vh;
+    background: #f1f5f9; /* ปรับพื้นหลังให้อ่อนลงเล็กน้อยเพื่อให้การ์ดสีขาวลอยเด่นขึ้น */
+    font-family: 'Prompt', 'Sarabun', sans-serif;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .exam-container {
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+
+  /* Header สไตล์มือถือ */
+  .exam-header {
+    background: #ffffff;
+    border-bottom: 2px solid #e2e8f0;
+    padding: 12px 0;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+  }
+
+  .mobile-nav-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* ปุ่มย้อนกลับสไตล์มือถือที่ชัดเจนขึ้น */
+  .mobile-back-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: #e0f2fe; /* สีฟ้าอ่อนคมชัด */
+    border: 1.5px solid ${PRIMARY_COLOR};
+    color: ${PRIMARY_COLOR};
+    cursor: pointer;
+    transition: all 0.15s ease;
+    flex-shrink: 0;
+  }
+
+  .mobile-back-btn:active {
+    transform: scale(0.92);
+    background: ${PRIMARY_COLOR};
+    color: #ffffff;
+  }
+
+  .back-icon {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .mobile-nav-title {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-subtitle {
+    font-size: 12px;
+    font-weight: 600;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+
+  .exam-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+    line-height: 1.2;
+    letter-spacing: -0.2px;
+  }
+
+  /* ปรับการ์ดตัวเลือก (ปุ่มสาขา/ชั้นปี) ให้เด่น ปรับตัวหนังสือให้เข้มและคม */
+  .selection-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+    margin-top: 16px;
+  }
+
+  .selection-card {
+    background: #ffffff;
+    border: 2px solid #cbd5e1; /* เพิ่มขอบให้เห็นเขตรูปทรงปุ่มชัดเจน */
+    border-radius: 16px;
+    padding: 18px 20px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  }
+
+  .selection-card:hover, .selection-card:active {
+    border-color: ${PRIMARY_COLOR};
+    transform: translateY(-2px);
+    box-shadow: 0 10px 15px -3px rgba(2, 132, 199, 0.15), 0 4px 6px -4px rgba(2, 132, 199, 0.1);
+    background: #f0f9ff;
+  }
+
+  /* กล่องไอคอนในการ์ด */
+  .card-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    background: #e0f2fe;
+    color: ${PRIMARY_COLOR};
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    flex-shrink: 0;
+    border: 1px solid #bae6fd;
+  }
+
+  /* ตัวหนังสือในปุ่มการ์ด */
+  .card-info h3 {
+    margin: 0 0 4px 0;
+    font-size: 17px;
+    font-weight: 700; /* สไตล์เข้ม ตัวใหญ่ อ่านง่าย */
+    color: #0f172a;
+    line-height: 1.3;
+  }
+
+  .card-info span {
+    font-size: 13px;
+    font-weight: 500;
+    color: #475569; /* ปรับสีข้อความย่อยให้เข้มขึ้น */
+  }
+
+  /* ลูกศรชี้ขวาเพิ่มมิติว่าคลิกได้ */
+  .card-arrow {
+    margin-left: auto;
+    font-size: 20px;
+    font-weight: 700;
+    color: #94a3b8;
+  }
+
+  .selection-card:hover .card-arrow {
+    color: ${PRIMARY_COLOR};
+  }
+`}</style>
+
+      <Navbar />
+
+      {/* Mobile App Style Header */}
+      <div className="exam-header">
+        <div className="exam-container">
+          <div className="mobile-nav-bar">
+            {/* ปุ่มย้อนกลับสไตล์แอปมือถือ (มีกรอบวงกลม กดง่าย ไม่พลาด) */}
+            <button className="mobile-back-btn" onClick={handleBack} aria-label="ย้อนกลับ">
+              <span className="back-icon">‹</span>
+            </button>
+            
+            <div className="mobile-nav-title">
+              <span className="app-subtitle">
+                {step === 1 && "ระบบสอบกลางภาค"}
+                {step === 2 && `สาขา: ${selectedBranch}`}
+                {step === 3 && `${selectedBranch} / ${selectedYear}`}
+              </span>
+              <h1 className="exam-title">
+                {step === 1 && "เลือกสาขาวิชา"}
+                {step === 2 && "เลือกระดับชั้นปี"}
+                {step === 3 && "รายการข้อสอบ"}
+              </h1>
+            </div>
           </div>
-          <h1 style={{ fontSize: "28px", fontWeight: "800", color: "#0f172a", margin: "0 0 8px" }}>
-            {step === 1 && "เลือกสาขาวิชา"}
-            {step === 2 && `ระดับชั้น — ${selectedBranch}`}
-            {step === 3 && `รายการข้อสอบ — ${selectedBranch} (${selectedYear})`}
-          </h1>
-          <button onClick={handleBack} style={{ background: "none", border: "none", color: PRIMARY_COLOR, fontWeight: "700", cursor: "pointer", fontSize: "14px" }}>
-            ← ย้อนกลับ
-          </button>
-        </section>
-  
-        {/* Main Content */}
-        <main style={{ maxWidth: "800px", margin: "0 auto", padding: "20px 24px 80px" }}>
-          {/* STEP 1: เลือกสาขา */}
-          {step === 1 && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px" }}>
-              {BRANCH_STRUCTURE.map((b) => (
-                <button
-                  key={b.branch}
-                  onClick={() => { setSelectedBranch(b.branch); setStep(2); }}
-                  style={{
-                    background: "#fff",
-                    border: "2px solid #e2e8f0",
-                    borderRadius: "16px",
-                    padding: "24px 16px",
-                    fontSize: "16px",
-                    fontWeight: "700",
-                    color: "#0f172a",
-                    cursor: "pointer",
-                  }}
-                >
-                  {b.branch}
-                </button>
-              ))}
-            </div>
-          )}
-  
-          {/* STEP 2: เลือกระดับชั้น */}
-          {step === 2 && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "16px" }}>
-              {BRANCH_STRUCTURE.find((b) => b.branch === selectedBranch)?.years.map((y) => (
-                <button
-                  key={y}
-                  onClick={() => { setSelectedYear(y); setStep(3); }}
-                  style={{
-                    background: "#fff",
-                    border: "2px solid #e2e8f0",
-                    borderRadius: "16px",
-                    padding: "20px 16px",
-                    fontSize: "16px",
-                    fontWeight: "700",
-                    color: "#0f172a",
-                    cursor: "pointer",
-                  }}
-                >
-                  {y}
-                </button>
-              ))}
-            </div>
-          )}
-  
-          {/* STEP 3: จัดการ / แสดงข้อสอบ */}
-          {step === 3 && (
-            <div>
-              {/* ฟอร์มเพิ่ม/แก้ไขข้อสอบ (แสดงเฉพาะบัญชีครู) */}
-              {isTeacher && (
-                <form
-                  onSubmit={handleSaveSubject}
-                  style={{
-                    background: editingId ? "#fffbeb" : "#f0fdf4",
-                    border: `2px dashed ${editingId ? "#f59e0b" : "#22c55e"}`,
-                    borderRadius: "16px",
-                    padding: "20px",
-                    marginBottom: "24px",
-                  }}
-                >
-                  <div style={{ fontWeight: "700", fontSize: "15px", color: editingId ? "#b45309" : "#15803d", marginBottom: "12px" }}>
-                    {editingId ? "✏️ แก้ไขลิงก์ข้อสอบ" : "➕ เพิ่มรายวิชาและลิงก์ข้อสอบใหม่"}
+        </div>
+      </div>
+
+      <div className="exam-container">
+        {step === 1 && (
+          <div className="selection-grid">
+            {BRANCH_STRUCTURE.map((item) => (
+              <div
+                key={item.branch}
+                className="selection-card"
+                onClick={() => { setSelectedBranch(item.branch); setStep(2); }}
+              >
+                <div className="card-icon">{item.icon}</div>
+                <div className="card-info">
+                  <h3>{item.branch}</h3>
+                  <span>{item.years.length} ระดับชั้น</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {step === 2 && currentBranchData && (
+          <div className="selection-grid">
+            {currentBranchData.years.map((year) => (
+              <div
+                key={year}
+                className="selection-card"
+                onClick={() => { setSelectedYear(year); setStep(3); }}
+              >
+                <div className="card-icon">📚</div>
+                <div className="card-info">
+                  <h3>{year}</h3>
+                  <span>คลิกเพื่อดูข้อสอบกลางภาค</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {step === 3 && (
+          <>
+            {/* ฟอร์มสำหรับเพิ่มรายวิชาใหม่ */}
+            {isTeacher && (
+              <div className="exam-form-card">
+                <h3 style={{ margin: "0 0 12px 0", fontSize: "15px" }}>➕ เพิ่มรายวิชาสอบกลางภาคใหม่</h3>
+                <form onSubmit={handleAddSubject}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div className="form-group">
+                      <label>ชื่อรายวิชา</label>
+                      <input
+                        type="text"
+                        placeholder="เช่น คณิตศาสตร์วิศวกรรม"
+                        value={newSubject}
+                        onChange={(e) => setNewSubject(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>ลิงก์ข้อสอบ (URL)</label>
+                      <input
+                        type="text"
+                        placeholder="https://..."
+                        value={newLink}
+                        onChange={(e) => setNewLink(e.target.value)}
+                        required
+                      />
+                    </div>
                   </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                    <input
-                      type="text"
-                      placeholder="ชื่อรายวิชา (เช่น วิชาการงานอาชีพ)"
-                      value={subjectName}
-                      onChange={(e) => setSubjectName(e.target.value)}
-                      style={{ padding: "10px 14px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "14px", outline: "none" }}
-                    />
-                    <input
-                      type="url"
-                      placeholder="ลิงก์ข้อสอบ ([https://forms.google.com/](https://forms.google.com/)...)"
-                      value={examLink}
-                      onChange={(e) => setExamLink(e.target.value)}
-                      style={{ padding: "10px 14px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "14px", outline: "none" }}
-                    />
-                    <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                      <button
-                        type="submit"
-                        style={{
-                          flex: 1,
-                          padding: "10px",
-                          background: editingId ? "#f59e0b" : "#16a34a",
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: "10px",
-                          fontWeight: "700",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {editingId ? "บันทึกการแก้ไข" : "บันทึกวิชาสอบ"}
-                      </button>
-                      {editingId && (
-                        <button
-                          type="button"
-                          onClick={handleCancelEdit}
-                          style={{ padding: "10px 16px", background: "#64748b", color: "#fff", border: "none", borderRadius: "10px", fontWeight: "700", cursor: "pointer" }}
-                        >
-                          ยกเลิก
-                        </button>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                    {saving ? "กำลังบันทึก..." : "+ เพิ่มข้อสอบ"}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* รายการข้อสอบ */}
+            <div className="exam-list">
+              {loading ? (
+                <div className="empty-state">กำลังโหลดข้อมูล...</div>
+              ) : exams.length === 0 ? (
+                <div className="empty-state">
+                  <p style={{ margin: 0, fontWeight: 500 }}>ยังไม่มีรายการข้อสอบกลางภาคในระดับชั้นนี้</p>
+                </div>
+              ) : (
+                exams.map((item) => {
+                  const isEditingThis = editingId === item.id;
+
+                  return (
+                    <div key={item.id} className={`exam-item ${isEditingThis ? "editing" : ""}`}>
+                      {isEditingThis ? (
+                        /* แบบฟอร์มแก้ไข Inline */
+                        <form onSubmit={(e) => handleUpdateSubject(e, item.id)}>
+                          <div className="form-group">
+                            <label>แก้ไขชื่อรายวิชา</label>
+                            <input
+                              type="text"
+                              value={editSubject}
+                              onChange={(e) => setEditSubject(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="form-group">
+                            <label>แก้ไขลิงก์ข้อสอบ</label>
+                            <input
+                              type="text"
+                              value={editLink}
+                              onChange={(e) => setEditLink(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+                            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                              {saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
+                            </button>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={cancelEditing} disabled={saving}>
+                              ยกเลิก
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        /* การแสดงผลปกติ */
+                        <div className="exam-item-content">
+                          <div className="exam-details">
+                            <h4>{item.subject_name}</h4>
+                            <div className="exam-link-text">{item.link}</div>
+                          </div>
+                          <div className="exam-actions">
+                            <a className="btn btn-primary btn-sm" href={item.link} target="_blank" rel="noreferrer">
+                              เข้าสอบ ↗
+                            </a>
+                            {isTeacher && (
+                              <>
+                                <button className="btn btn-secondary btn-sm" onClick={() => startEditing(item)}>
+                                  แก้ไข
+                                </button>
+                                <button className="btn btn-danger btn-sm" onClick={() => handleDelete(item.id)}>
+                                  ลบ
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
                       )}
                     </div>
-                  </div>
-                </form>
-              )}
-  
-              {/* รายการวิชาสอบ */}
-              {loading ? (
-                <div style={{ textAlign: "center", color: "#64748b", padding: "40px" }}>กำลังโหลดข้อมูลข้อสอบ...</div>
-              ) : exams.length === 0 ? (
-                <div style={{ textAlign: "center", color: "#94a3b8", padding: "40px 0" }}>ยังไม่มีรายการข้อสอบในระดับชั้นนี้</div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                  {exams.map((item) => (
-                    <div
-                      key={item.id}
-                      style={{
-                        background: "#fff",
-                        border: "1px solid #e2e8f0",
-                        borderRadius: "14px",
-                        padding: "16px 20px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "12px",
-                      }}
-                    >
-                      <div style={{ flex: 1, overflow: "hidden" }}>
-                        <div style={{ fontWeight: "700", fontSize: "16px", color: "#0f172a" }}>{item.subject_name}</div>
-                        <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
-                          🔗 {item.link}
-                        </div>
-                      </div>
-  
-                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                        <a
-                          href={item.link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            background: "#fffbeb",
-                            color: PRIMARY_COLOR,
-                            padding: "8px 16px",
-                            borderRadius: "10px",
-                            textDecoration: "none",
-                            fontWeight: "700",
-                            fontSize: "14px",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          เข้าสอบ →
-                        </a>
-  
-                        {/* ปุ่มจัดการวิชา (เฉพาะครู) */}
-                        {isTeacher && (
-                          <>
-                            <button
-                              onClick={() => handleEditClick(item)}
-                              style={{ background: "#f1f5f9", color: "#475569", border: "none", padding: "8px 12px", borderRadius: "10px", fontWeight: "700", cursor: "pointer", fontSize: "13px" }}
-                            >
-                              ✏️ แก้ไข
-                            </button>
-                            <button
-                              onClick={() => handleDelete(item.id)}
-                              style={{ background: "#fef2f2", color: "#ef4444", border: "none", padding: "8px 12px", borderRadius: "10px", fontWeight: "700", cursor: "pointer", fontSize: "13px" }}
-                            >
-                              🗑️
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                  );
+                })
               )}
             </div>
-          )}
-        </main>
+          </>
+        )}
       </div>
-    );
-  }
+    </div>
+  );
+}
