@@ -1,9 +1,19 @@
+/* eslint-disable react-hooks/set-state-in-effect */
+/* eslint-disable no-unused-vars */
 /* ExamFinal.jsx */
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { supabase } from "./supabaseClient";
 import Swal from "sweetalert2";
+import {
+  getExamStatus,
+  useServerNow,
+  formatThaiDateTime,
+  toLocalInputValue,
+  fromLocalInputValue,
+  EXAM_STATUS_STYLE,
+} from "./examStatus";
 
 const BRANCH_STRUCTURE = [
   { branch: "ช่างยนต์", icon: "⚙", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1", "ปวส.2"] },
@@ -28,18 +38,23 @@ export default function ExamFinal() {
   // ฟอร์มสำหรับเพิ่มรายวิชาใหม่
   const [newSubject, setNewSubject] = useState("");
   const [newLink, setNewLink] = useState("");
+  const [newOpensAt, setNewOpensAt] = useState("");   // เวลาเปิดสอบ (ว่าง = เปิดทันที)
+  const [newClosesAt, setNewClosesAt] = useState(""); // เวลาปิดสอบ (ว่าง = ไม่กำหนด)
 
   // สถานะสำหรับการแก้ไขแบบ Inline
   const [editingId, setEditingId] = useState(null);
   const [editSubject, setEditSubject] = useState("");
   const [editLink, setEditLink] = useState("");
+  const [editOpensAt, setEditOpensAt] = useState("");
+  const [editClosesAt, setEditClosesAt] = useState("");
 
   const userRole = localStorage.getItem("userRole") || "student";
   const isTeacher = userRole === "teacher";
+  const now = useServerNow(); // เวลาที่ซิงก์กับเซิร์ฟเวอร์ และอัปเดตเอง ใช้ตัดสินว่าข้อสอบเปิดอยู่หรือไม่
 
-  const fetchExams = useCallback(async () => {
+  const fetchExams = useCallback(async (silent = false) => {
     if (!selectedBranch || !selectedYear) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const { data, error } = await supabase
         .from("exam_final")
@@ -52,14 +67,21 @@ export default function ExamFinal() {
       setExams(data || []);
     } catch (err) {
       console.error("Error fetching exams:", err.message);
-      Swal.fire({ icon: "error", title: "โหลดข้อมูลไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง", confirmButtonColor: PRIMARY_COLOR });
+      if (!silent) Swal.fire({ icon: "error", title: "โหลดข้อมูลไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง", confirmButtonColor: PRIMARY_COLOR });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedBranch, selectedYear]);
 
   useEffect(() => {
     if (step === 3) fetchExams();
+  }, [step, fetchExams]);
+
+  // รีเฟรชรายการเงียบ ๆ ทุก 60 วินาที เพื่อให้การเปิด/ปิดสอบของครูมีผลกับนักเรียนที่เปิดหน้าค้างไว้
+  useEffect(() => {
+    if (step !== 3) return;
+    const id = setInterval(() => fetchExams(true), 60000);
+    return () => clearInterval(id);
   }, [step, fetchExams]);
 
   // ฟังก์ชันเพิ่มวิชาใหม่
@@ -77,6 +99,13 @@ export default function ExamFinal() {
 
     if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
 
+    const opensAt = fromLocalInputValue(newOpensAt);
+    const closesAt = fromLocalInputValue(newClosesAt);
+    if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+      Swal.fire({ icon: "warning", title: "เวลาไม่ถูกต้อง", text: "เวลาปิดสอบต้องอยู่หลังเวลาเปิดสอบ", confirmButtonColor: PRIMARY_COLOR });
+      return;
+    }
+
     try {
       setSaving(true);
       const { error } = await supabase.from("exam_final").insert([{
@@ -84,6 +113,8 @@ export default function ExamFinal() {
         year: selectedYear,
         subject_name: cleanSubject,
         link: cleanLink,
+        opens_at: opensAt,
+        closes_at: closesAt,
       }]);
 
       if (error) throw error;
@@ -91,6 +122,8 @@ export default function ExamFinal() {
       await Swal.fire({ icon: "success", title: "เพิ่มข้อสอบเรียบร้อย", timer: 1200, showConfirmButton: false });
       setNewSubject("");
       setNewLink("");
+      setNewOpensAt("");
+      setNewClosesAt("");
       fetchExams();
     } catch (err) {
       Swal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
@@ -104,6 +137,8 @@ export default function ExamFinal() {
     setEditingId(item.id);
     setEditSubject(item.subject_name);
     setEditLink(item.link);
+    setEditOpensAt(toLocalInputValue(item.opens_at));
+    setEditClosesAt(toLocalInputValue(item.closes_at));
   };
 
   // ยกเลิกการแก้ไข Inline
@@ -111,6 +146,8 @@ export default function ExamFinal() {
     setEditingId(null);
     setEditSubject("");
     setEditLink("");
+    setEditOpensAt("");
+    setEditClosesAt("");
   };
 
   // บันทึกการแก้ไข Inline
@@ -128,11 +165,18 @@ export default function ExamFinal() {
 
     if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
 
+    const opensAt = fromLocalInputValue(editOpensAt);
+    const closesAt = fromLocalInputValue(editClosesAt);
+    if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+      Swal.fire({ icon: "warning", title: "เวลาไม่ถูกต้อง", text: "เวลาปิดสอบต้องอยู่หลังเวลาเปิดสอบ", confirmButtonColor: PRIMARY_COLOR });
+      return;
+    }
+
     try {
       setSaving(true);
       const { error } = await supabase
         .from("exam_final")
-        .update({ subject_name: cleanSubject, link: cleanLink })
+        .update({ subject_name: cleanSubject, link: cleanLink, opens_at: opensAt, closes_at: closesAt })
         .eq("id", id);
 
       if (error) throw error;
@@ -166,6 +210,34 @@ export default function ExamFinal() {
       fetchExams();
     } catch (err) {
       Swal.fire({ icon: "error", title: "ลบไม่สำเร็จ", confirmButtonColor: PRIMARY_COLOR });
+    }
+  };
+
+  // สวิตช์เปิด/ปิดการสอบทันที (ชนะเวลาที่ตั้งไว้เสมอ)
+  // ปิด = นักเรียนเข้าสอบไม่ได้แม้อยู่ในช่วงเวลา / เปิดอีกครั้ง = กลับไปใช้ตามช่วงเวลาที่ตั้งไว้
+  const handleToggleEnabled = async (item) => {
+    if (!isTeacher) return;
+    const willEnable = item.is_enabled === false;
+
+    const result = await Swal.fire({
+      icon: "question",
+      title: willEnable ? "เปิดให้สอบอีกครั้ง?" : "ปิดการสอบวิชานี้ทันที?",
+      text: willEnable
+        ? "นักเรียนจะเข้าสอบได้ตามช่วงเวลาที่กำหนดไว้"
+        : "นักเรียนจะเข้าสอบไม่ได้ทันที แม้อยู่ในช่วงเวลาสอบ",
+      showCancelButton: true,
+      confirmButtonColor: willEnable ? "#16a34a" : "#DC2626",
+      confirmButtonText: willEnable ? "เปิดการสอบ" : "ปิดการสอบ",
+      cancelButtonText: "ยกเลิก",
+    });
+    if (!result.isConfirmed) return;
+
+    try {
+      const { error } = await supabase.from("exam_final").update({ is_enabled: willEnable }).eq("id", item.id);
+      if (error) throw error;
+      fetchExams();
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "เปลี่ยนสถานะไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
     }
   };
 
@@ -406,6 +478,44 @@ export default function ExamFinal() {
           border: 1px solid #e2e8f0;
         }
 
+        .form-hint {
+          font-size: 12px;
+          color: #94a3b8;
+          margin: 0 0 12px 0;
+        }
+
+        .status-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 3px 10px;
+          border-radius: 100px;
+          margin-bottom: 6px;
+        }
+        .status-open { background: #ecfdf5; color: #047857; }
+        .status-upcoming { background: #fffbeb; color: #b45309; }
+        .status-closed { background: #f1f5f9; color: #475569; }
+        .status-disabled { background: #fef2f2; color: #b91c1c; }
+
+        .exam-meta {
+          font-size: 12px;
+          color: #64748b;
+          margin-bottom: 4px;
+        }
+
+        .btn-disabled {
+          background: #e2e8f0;
+          color: #94a3b8;
+          cursor: not-allowed;
+        }
+
+        .btn-warning { background: #fffbeb; color: #b45309; }
+        .btn-warning:hover { background: #fef3c7; }
+        .btn-success { background: #ecfdf5; color: #047857; }
+        .btn-success:hover { background: #d1fae5; }
+
         @media (max-width: 640px) {
           .exam-item-content {
             flex-direction: column;
@@ -513,6 +623,27 @@ export default function ExamFinal() {
                       />
                     </div>
                   </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div className="form-group">
+                      <label>เวลาเปิดสอบ (ไม่บังคับ)</label>
+                      <input
+                        type="datetime-local"
+                        value={newOpensAt}
+                        onChange={(e) => setNewOpensAt(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>เวลาปิดสอบ (ไม่บังคับ)</label>
+                      <input
+                        type="datetime-local"
+                        value={newClosesAt}
+                        onChange={(e) => setNewClosesAt(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <p className="form-hint">
+                    ใช้เวลาประเทศไทย • เว้นเวลาเปิดว่าง = เปิดสอบทันที • เว้นเวลาปิดว่าง = ไม่กำหนดเวลาปิด
+                  </p>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                     {saving ? "กำลังบันทึก..." : "+ เพิ่มข้อสอบ"}
                   </button>
@@ -531,6 +662,8 @@ export default function ExamFinal() {
               ) : (
                 exams.map((item) => {
                   const isEditingThis = editingId === item.id;
+                  const status = getExamStatus(item, now);
+                  const canEnter = isTeacher || status.state === "open"; // ครูเปิดลิงก์ดูได้เสมอ นักเรียนต้องรอให้เปิดสอบ
 
                   return (
                     <div key={item.id} className={`exam-item ${isEditingThis ? "editing" : ""}`}>
@@ -555,6 +688,25 @@ export default function ExamFinal() {
                               required
                             />
                           </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                            <div className="form-group">
+                              <label>เวลาเปิดสอบ</label>
+                              <input
+                                type="datetime-local"
+                                value={editOpensAt}
+                                onChange={(e) => setEditOpensAt(e.target.value)}
+                              />
+                            </div>
+                            <div className="form-group">
+                              <label>เวลาปิดสอบ</label>
+                              <input
+                                type="datetime-local"
+                                value={editClosesAt}
+                                onChange={(e) => setEditClosesAt(e.target.value)}
+                              />
+                            </div>
+                          </div>
+                          <p className="form-hint">ล้างช่องเวลาเพื่อไม่กำหนดเวลา (ว่างเปิด = เปิดทันที, ว่างปิด = ไม่กำหนดปิด)</p>
                           <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
                             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                               {saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
@@ -569,14 +721,37 @@ export default function ExamFinal() {
                         <div className="exam-item-content">
                           <div className="exam-details">
                             <h4>{item.subject_name}</h4>
-                            <div className="exam-link-text">{item.link}</div>
-                          </div>
-                          <div className="exam-actions">
-                            <a className="btn btn-primary btn-sm" href={item.link} target="_blank" rel="noreferrer">
-                              เข้าสอบ ↗
-                            </a>
+                            <div className={`status-badge status-${status.state}`}>
+                              {EXAM_STATUS_STYLE[status.state].icon} {status.label}
+                            </div>
+                            <div className="exam-meta">{status.detail}</div>
                             {isTeacher && (
                               <>
+                                <div className="exam-meta">
+                                  เปิด: {item.opens_at ? formatThaiDateTime(item.opens_at) : "ทันที"} • ปิด: {item.closes_at ? formatThaiDateTime(item.closes_at) : "ไม่กำหนด"}
+                                </div>
+                                <div className="exam-link-text">{item.link}</div>
+                              </>
+                            )}
+                          </div>
+                          <div className="exam-actions">
+                            {canEnter ? (
+                              <a className="btn btn-primary btn-sm" href={item.link} target="_blank" rel="noreferrer">
+                                เข้าสอบ ↗
+                              </a>
+                            ) : (
+                              <span className="btn btn-disabled btn-sm" aria-disabled="true">
+                                {status.state === "upcoming" ? "ยังไม่เปิดสอบ" : "ปิดการสอบ"}
+                              </span>
+                            )}
+                            {isTeacher && (
+                              <>
+                                <button
+                                  className={`btn btn-sm ${item.is_enabled === false ? "btn-success" : "btn-warning"}`}
+                                  onClick={() => handleToggleEnabled(item)}
+                                >
+                                  {item.is_enabled === false ? "▶ เปิดสอบ" : "⏸ ปิดสอบ"}
+                                </button>
                                 <button className="btn btn-secondary btn-sm" onClick={() => startEditing(item)}>
                                   แก้ไข
                                 </button>

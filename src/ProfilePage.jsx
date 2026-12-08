@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import Swal from "sweetalert2";
 import { supabase } from "./supabaseClient";
+import { getExamStatus, useServerNow, EXAM_STATUS_STYLE } from "./examStatus";
 
 const majorTranslations = {
   "automotive": "ช่างยนต์",
@@ -19,19 +20,42 @@ const majorTranslations = {
   "architecture": "สถาปัตยกรรม"
 };
 
-// ตรวจว่ารูปโหลดได้จริงหรือไม่ (กันขึ้นรูปแตกเมื่อยังไม่มีตารางเรียน)
-// eslint-disable-next-line no-unused-vars
-const imageExists = (url) =>
-  new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(true);
-    img.onerror = () => resolve(false);
-    img.src = url;
-  });
+// กันอักขระพิเศษในชื่อวิชา ก่อนนำไปแสดงใน HTML ของหน้าต่างแจ้งเตือน
+const escapeHtml = (v) =>
+  String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+// สาขาของนักเรียน → ชื่อสาขาที่ใช้ในตาราง exam_midterm / exam_final (ตรงกับหน้า ExamMidterm / ExamFinal)
+const EXAM_BRANCH_BY_MAJOR = {
+  "automotive": "ช่างยนต์",
+  "electrical": "ช่างไฟฟ้ากำลัง",
+  "hospital-business": "การจัดการธุรกิจสถานพยาบาล",
+  "accounting": "การบัญชี",
+  "digital-business": "เทคโนโลยีธุรกิจดิจิทัล",
+  // กรณีเก็บสาขาเป็นชื่อไทยแบบย่อ
+  "ช่างไฟฟ้า": "ช่างไฟฟ้ากำลัง",
+  "ธุรกิจสถานพยาบาล": "การจัดการธุรกิจสถานพยาบาล",
+};
+
+// รวมชื่อสาขาที่เป็นไปได้ทั้งหมดไว้ค้นหา (ชื่อในตารางข้อสอบ, ชื่อไทย, ค่าดิบ)
+const examBranchCandidates = (rawMajor) => {
+  const thai = majorTranslations[rawMajor] || rawMajor;
+  return [...new Set([EXAM_BRANCH_BY_MAJOR[rawMajor], EXAM_BRANCH_BY_MAJOR[thai], thai, rawMajor].filter(Boolean))];
+};
+
+// ช่องการสอบ 2 ช่อง: กลางภาค / ปลายภาค (คนละตารางในฐานข้อมูล)
+const EXAM_TYPES = [
+  { key: "midterm", table: "exam_midterm", label: "สอบกลางภาค", icon: "📝", color: "#0284c7", bg: "#f0f9ff", border: "#bae6fd" },
+  { key: "final",   table: "exam_final",   label: "สอบปลายภาค", icon: "🎓", color: "#E99A16", bg: "#fffbeb", border: "#fde68a" },
+];
 
 export default function ProfilePage() {
   const navigate = useNavigate();
   const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
+  const now = useServerNow(); // เวลาที่ซิงก์กับเซิร์ฟเวอร์ ใช้ตัดสินว่าข้อสอบเปิดอยู่หรือไม่
 
   const [studentInfo, setStudentInfo] = useState({
     name: "", major: "", level: "", initial: "S", username: "", rawMajor: ""
@@ -42,6 +66,9 @@ export default function ProfilePage() {
   const [isDeletingAll, setIsDeletingAll]     = useState(false);
   const [loadingCourses, setLoadingCourses]   = useState(true);
   const [loadError, setLoadError]             = useState("");
+  const [exams, setExams]                     = useState({ midterm: [], final: [] });
+  const [loadingExams, setLoadingExams]       = useState(true);
+  const [examError, setExamError]             = useState("");
   const [isMobile, setIsMobile]               = useState(window.innerWidth <= 992);
 
   useEffect(() => {
@@ -104,7 +131,44 @@ export default function ProfilePage() {
         setLoadingCourses(false);
       }
     };
+
+    // ดึงข้อสอบกลางภาค/ปลายภาค ของสาขา + ชั้นปีของนักเรียน (ทั้งสองตารางพร้อมกัน)
+    const fetchExams = async (silent = false) => {
+      const branches = examBranchCandidates(major);
+      if (!level || branches.length === 0) { setLoadingExams(false); return; }
+      try {
+        if (!silent) setLoadingExams(true);
+        const results = await Promise.all(
+          EXAM_TYPES.map((t) =>
+            supabase
+              .from(t.table)
+              .select("id, subject_name, link, is_enabled, opens_at, closes_at")
+              .in("branch", branches)
+              .eq("year", level)
+              .order("id", { ascending: true })
+          )
+        );
+        const next = {};
+        results.forEach((res, i) => {
+          if (res.error) throw res.error;
+          next[EXAM_TYPES[i].key] = res.data || [];
+        });
+        setExams(next);
+        setExamError("");
+      } catch (err) {
+        console.error("Error fetching exams:", err.message);
+        if (!silent) setExamError("โหลดรายการข้อสอบไม่สำเร็จ กรุณารีเฟรชหน้านี้อีกครั้ง");
+      } finally {
+        if (!silent) setLoadingExams(false);
+      }
+    };
+
     fetchMyCourses();
+    fetchExams();
+
+    // รีเฟรชข้อสอบเงียบ ๆ ทุก 60 วินาที เพื่อให้การเปิด/ปิดสอบของครูมีผลกับหน้าที่เปิดค้างไว้
+    const examTimer = setInterval(() => fetchExams(true), 60000);
+    return () => clearInterval(examTimer);
   }, [isLoggedIn]);
 
   // 📅 ดูตารางเรียนของฉัน: ดึงรูปจากตาราง class_schedules (อัปโหลดผ่านหน้า ScheduleManager)
@@ -139,8 +203,6 @@ const handleViewSchedule = async () => {
     "all"
   ].filter(Boolean);
 
-  console.log("=== รายชื่อที่จะใช้ค้นหาใน Supabase ===", majorCandidates);
-
   Swal.fire({ title: "กำลังโหลดตารางเรียน...", allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
   try {
@@ -151,8 +213,6 @@ const handleViewSchedule = async () => {
       .in("major", majorCandidates);
 
     if (error) throw error;
-
-    console.log("ผลลัพธ์จาก Supabase:", data);
 
     const list = data || [];
     const row =
@@ -209,7 +269,7 @@ const handleViewSchedule = async () => {
   const handleUnenroll = (course) => {
     Swal.fire({
       icon: "warning", title: "ยืนยันการลบวิชา?",
-      html: `ต้องการลบ <b>${course.subject}</b> ออกจากการลงทะเบียนใช่หรือไม่?`,
+      html: `ต้องการลบ <b>${escapeHtml(course.subject)}</b> ออกจากการลงทะเบียนใช่หรือไม่?`,
       showCancelButton: true, confirmButtonColor: "#ef4444", cancelButtonColor: "#64748b",
       confirmButtonText: "ยืนยันลบ", cancelButtonText: "ยกเลิก"
     }).then(async (result) => {
@@ -232,7 +292,7 @@ const handleViewSchedule = async () => {
 
   const handleUnenrollSelected = () => {
     if (!selectedCourses.length) return;
-    const names = myCourses.filter(c => selectedCourses.includes(c.id)).map(c => `• ${c.subject}`).join("<br>");
+    const names = myCourses.filter(c => selectedCourses.includes(c.id)).map(c => `• ${escapeHtml(c.subject)}`).join("<br>");
     Swal.fire({
       icon: "warning", title: `ยืนยันการลบ ${selectedCourses.length} วิชา?`,
       html: `<div style="text-align:left;background:#fef2f2;padding:10px 14px;border-radius:8px;font-size:13px;color:#991b1b;line-height:1.8">${names}</div>`,
@@ -260,10 +320,10 @@ const handleViewSchedule = async () => {
   };
 
   // ── Mobile card ──
-  const MobileCourseCard = ({ course, idx }) => {
+  const renderMobileCard = (course, idx) => {
     const selected = selectedCourses.includes(course.id);
     return (
-      <div style={{
+      <div key={course.id} style={{
         display: "flex", alignItems: "flex-start", gap: 12,
         padding: "14px 16px",
         background: selected ? "#fef2f2" : idx % 2 === 0 ? "#fff" : "#fafafa",
@@ -308,10 +368,10 @@ const handleViewSchedule = async () => {
   };
 
   // ── Desktop row ──
-  const DesktopCourseRow = ({ course, idx }) => {
+  const renderDesktopRow = (course, idx) => {
     const selected = selectedCourses.includes(course.id);
     return (
-      <div style={{
+      <div key={course.id} style={{
         display: "grid", gridTemplateColumns: "32px minmax(0,2fr) 110px minmax(0,1.4fr) 160px",
         gap: 12, alignItems: "center", padding: "14px 16px",
         background: selected ? "#fef2f2" : idx % 2 === 0 ? "#fff" : "#fafafa",
@@ -344,6 +404,77 @@ const handleViewSchedule = async () => {
           }}>
             {isDeleting === course.id ? "กำลังลบ..." : "ลบ"}
           </button>
+        </div>
+      </div>
+    );
+  };
+
+  // ── ช่องการสอบ (กลางภาค / ปลายภาค) ──
+  const renderExamCard = (t) => {
+    const items = exams[t.key] || [];
+    const note = { textAlign: "center", padding: "24px 16px", fontSize: 13 };
+    return (
+      <div key={t.key} style={{ background: "#fff", borderRadius: 16, border: `1px solid ${t.border}`, overflow: "hidden" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", background: t.bg, borderBottom: `1px solid ${t.border}` }}>
+          <span style={{ fontSize: 14, fontWeight: 700, color: t.color }}>{t.icon} {t.label}</span>
+          {!loadingExams && !examError && (
+            <span style={{ fontSize: 11, fontWeight: 700, color: t.color, background: "#fff", border: `1px solid ${t.border}`, padding: "2px 10px", borderRadius: 100 }}>
+              {items.length} วิชา
+            </span>
+          )}
+        </div>
+
+        <div style={{ maxHeight: 260, overflowY: "auto" }}>
+          {loadingExams ? (
+            <p style={{ ...note, color: "#64748b", margin: 0 }}>กำลังโหลดรายการข้อสอบ...</p>
+          ) : examError ? (
+            <p style={{ ...note, color: "#b91c1c", margin: 0 }}>{examError}</p>
+          ) : items.length === 0 ? (
+            <p style={{ ...note, color: "#94a3b8", margin: 0 }}>ยังไม่มีรายการ{t.label}</p>
+          ) : (
+            items.map((item, idx) => {
+              // เปิดเฉพาะลิงก์ http/https เพื่อความปลอดภัย
+              const href = /^https?:\/\//i.test(item.link || "") ? item.link : null;
+              const status = getExamStatus(item, now);
+              const st = EXAM_STATUS_STYLE[status.state];
+              return (
+                <div key={item.id} style={{
+                  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+                  padding: "12px 16px", background: idx % 2 === 0 ? "#fff" : "#fafafa",
+                  borderBottom: idx === items.length - 1 ? "none" : "1px solid #f1f5f9"
+                }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b", lineHeight: 1.45, overflowWrap: "anywhere" }}>
+                      {item.subject_name}
+                    </div>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: st.color, marginTop: 2, lineHeight: 1.5 }}>
+                      {st.icon} {status.label} • {status.detail}
+                    </div>
+                  </div>
+
+                  {status.state === "open" ? (
+                    href ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer" style={{
+                        flexShrink: 0, padding: "6px 14px", borderRadius: 8, background: t.color, color: "#fff",
+                        fontSize: 12, fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap"
+                      }}>
+                        เข้าสอบ ↗
+                      </a>
+                    ) : (
+                      <span style={{ flexShrink: 0, fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap" }}>ลิงก์ไม่ถูกต้อง</span>
+                    )
+                  ) : (
+                    <span aria-disabled="true" style={{
+                      flexShrink: 0, padding: "6px 14px", borderRadius: 8, background: "#e2e8f0", color: "#94a3b8",
+                      fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", cursor: "not-allowed"
+                    }}>
+                      {status.state === "upcoming" ? "ยังไม่เปิดสอบ" : "ปิดการสอบ"}
+                    </span>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     );
@@ -386,7 +517,7 @@ const handleViewSchedule = async () => {
               <p style={{ fontSize: 14, fontWeight: 600, color: "#334155", margin: 0 }}>{item.value}</p>
             </div>
           ))}
-          <div style={{ display: "flex", alignItems: "center", gap: 6, mt: 4, fontSize: 13, color: "#10b981", fontWeight: 600, marginBottom: 20 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, fontSize: 13, color: "#10b981", fontWeight: 600, marginBottom: 20 }}>
             <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981" }} />
             ออนไลน์กำลังใช้งาน
           </div>
@@ -416,6 +547,18 @@ const handleViewSchedule = async () => {
           >
             📅 ดูตารางเรียนของฉัน
           </button>
+          <button
+ onClick={() => window.open("/login-history", "_blank")}
+  style={{
+    width: "100%", marginTop: 10, padding: "11px 16px",
+    background: "#fff", color: "#334155",
+    border: "1px solid #cbd5e1", borderRadius: 12,
+    fontSize: 13, fontWeight: 700, cursor: "pointer",
+    display: "flex", alignItems: "center", justifyContent: "center", gap: 8
+  }}
+>
+  🕘 ประวัติการใช้งาน
+</button>
         </aside>
 
         {/* ── Main ── */}
@@ -489,13 +632,26 @@ const handleViewSchedule = async () => {
 
               {/* รายการวิชา */}
               {myCourses.map((course, idx) =>
-                isMobile
-                  ? <MobileCourseCard key={course.id} course={course} idx={idx} />
-                  : <DesktopCourseRow key={course.id} course={course} idx={idx} />
+                isMobile ? renderMobileCard(course, idx) : renderDesktopRow(course, idx)
               )}
 
             </div>
           )}
+          {/* ── ช่องการสอบ ── */}
+          <div style={{ marginTop: 28 }}>
+            <div style={{ marginBottom: 14 }}>
+              <h2 style={{ fontSize: 20, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>การสอบของฉัน</h2>
+              <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>
+                {studentInfo.level && studentInfo.major
+                  ? `ข้อสอบของ ${studentInfo.level} สาขา${studentInfo.major}`
+                  : "ยังไม่ได้ระบุชั้นปีหรือสาขาวิชาในบัญชีของคุณ"}
+              </p>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16 }}>
+              {EXAM_TYPES.map(renderExamCard)}
+            </div>
+          </div>
+
         </main>
       </div>
     </>

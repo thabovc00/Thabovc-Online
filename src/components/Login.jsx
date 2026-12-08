@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { supabase } from '../supabaseClient'; 
 import { getDepartmentPath } from '../data/majors';
+import { logActivity } from '../activityLog';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
@@ -124,6 +125,17 @@ const Login = () => {
           localStorage.setItem('userRole',      'student'); 
           localStorage.setItem('isLoggedIn',    'true');
           sessionStorage.setItem('isLoggedIn',  'true');
+                    // เริ่ม session ใหม่ทุกครั้งที่ล็อกอิน แล้วบันทึกประวัติเข้าสู่ระบบ
+          sessionStorage.removeItem('activitySessionId');
+          logActivity('login_success', {
+            user: {
+              username:     userData.username,
+              display_name: `${userData.first_name || ''} ${userData.last_name || ''}`.trim(),
+              role:         'student',
+              major:        userData.category || null,
+              level:        userData.level || null,
+            },
+          });
 
           const fetchEnrollmentsPromise = supabase
             .from('enrollments')
@@ -195,7 +207,16 @@ const Login = () => {
           localStorage.setItem('userRole',      'teacher'); 
           localStorage.setItem('isLoggedIn',    'true');
           sessionStorage.setItem('isLoggedIn',  'true');
-
+          sessionStorage.removeItem('activitySessionId');
+          logActivity('login_success', {
+            user: {
+              username:     teacherData.username,
+              display_name: teacherFullName,
+              role:         'teacher',
+              major:        teacherData.category || null,
+              level:        null,
+            },
+          });
           // ลบสิทธิ์ของเด็กออกเพื่อป้องกันหน้าเว็บสับสนโครงสร้าง UI
           localStorage.removeItem('userPhone');
           localStorage.removeItem('userLevel');
@@ -263,14 +284,14 @@ const Login = () => {
             onClick={() => handleModeChange('student')} 
             style={{...styles.tabButton, ...(loginMode === 'student' ? styles.activeTab : {})}}
           >
-            👨‍🎓 นักเรียน/นักศึกษา
+            นักเรียน/นักศึกษา
           </button>
           <button 
             type="button" 
             onClick={() => handleModeChange('teacher')} 
             style={{...styles.tabButton, ...(loginMode === 'teacher' ? styles.activeTab : {})}}
           >
-            👨‍🏫 คุณครูผู้สอน
+            คุณครูผู้สอน
           </button>
         </div>
 

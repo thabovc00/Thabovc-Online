@@ -1,8 +1,10 @@
+/* eslint-disable no-useless-assignment */
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 // ✅ นำเข้า SweetAlert2
 import Swal from "sweetalert2";
+import { logActivity } from "../activityLog";
 
 const defaultNavItems = [
   { label: "หน้าแรก", path: "/HomePage" },
@@ -46,7 +48,7 @@ export default function Navbar() {
     if (userRole === 'teacher') {
       navItems.splice(2, 0, { label: "หน้าจัดการของครู", path: "/teacher-profile" });
     } else {
-      navItems.splice(2, 0, { label: "ข้อมูลส่วนตัว", path: "/profile" });
+      navItems.splice(2, 0, { label: "หน้าจัดการนักเรียน", path: "/profile" });
     }
   }
 
@@ -92,6 +94,9 @@ export default function Navbar() {
       backdrop: `rgba(0,0,0,0.4)` 
     }).then((result) => {
       if (result.isConfirmed) {
+        // บันทึกการออกจากระบบ ก่อนล้าง localStorage (ต้องเรียกก่อน clear เพราะดึงชื่อผู้ใช้จาก localStorage)
+        logActivity("logout");
+
         Swal.fire({
           icon: "success",
           title: "ออกจากระบบสำเร็จ!",

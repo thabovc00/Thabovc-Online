@@ -1,43 +1,39 @@
-import { useState, useEffect, useMemo } from "react"; 
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { resolveMajorCategory, getStoredMajor, SHARED_CATEGORIES } from "./data/majors";
-import { categories, levels } from "./data/courses"; // ยังคงใช้ categories และ levels แบบสแตติกเพื่อความเสถียร
+import { categories, levels } from "./data/courses";
 import Navbar from "./components/Navbar";
-import Swal from "sweetalert2"; 
-import { supabase } from "./supabaseClient"; 
+import Swal from "sweetalert2";
+import { supabase } from "./supabaseClient";
 import { openEditCourseDialog } from "./courseEditDialog";
 
-// หน้าโปรไฟล์นักเรียน: ตรวจให้ตรงกับ path ใน App.jsx (เช่น "/profile")
 const PROFILE_PATH = "/profile";
+const ITEMS_PER_PAGE = 6;
 
 export default function CoursesPage() {
   const navigate = useNavigate();
 
-  const isLoggedIn = localStorage.getItem('isLoggedIn') === 'true';
-  const userLevel = localStorage.getItem('userLevel') || "";
-  const username = localStorage.getItem('userName') || "";
-  const userRole = localStorage.getItem('userRole') || "student";
+  const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
+  const userLevel = localStorage.getItem("userLevel") || "";
+  const username = localStorage.getItem("userName") || "";
+  const userRole = localStorage.getItem("userRole") || "student";
 
   const isStudent = isLoggedIn && userRole !== "teacher";
   const userCategory = isStudent ? resolveMajorCategory(getStoredMajor()) : "";
 
-  // นักเรียนที่ล็อกอิน: เริ่มที่ชั้นปีของตัวเอง / คนอื่น (ยังไม่ล็อกอินและครู): แสดงทุกวิชาก่อน
   const [activeCategory, setActiveCategory] = useState("all");
   const [activeLevel, setActiveLevel] = useState(isStudent ? userLevel : "all");
   const [search, setSearch] = useState("");
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 6;
 
-  // ✨ สร้าง State สำหรับเก็บรายวิชาที่ดึงมาจาก Supabase
   const [courses, setCourses] = useState([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
 
-  const [registeredCourses, setRegisteredCourses] = useState([]); 
-  const [teacherCourses, setTeacherCourses] = useState([]); 
-  const [isSubmitting, setIsSubmitting] = useState(null); 
+  const [registeredCourses, setRegisteredCourses] = useState([]);
+  const [teacherCourses, setTeacherCourses] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(null);
 
-  // โหลดข้อมูลที่จำเป็นพร้อมกัน เพื่อลดเวลารอรวมของ Supabase
   useEffect(() => {
     let cancelled = false;
 
@@ -45,11 +41,12 @@ export default function CoursesPage() {
       setLoadingCourses(true);
 
       try {
+        // ดึงเฉพาะคอลัมน์ที่ใช้ในหน้ารายวิชา (ไม่ดึง content/objectives ฯลฯ)
         const coursesQuery = supabase
           .from("courses")
-          .select(
-            "id, subject, subject_code, teacher, level, category, target_majors, color, image, description"
-          );
+         .select(
+  "id, subject, subject_code, teacher, level, category, target_majors, color, image, image_position, description"
+);
 
         const accessQuery =
           !isLoggedIn || !username
@@ -107,10 +104,14 @@ export default function CoursesPage() {
   }, [isLoggedIn, username, userRole]);
 
   const handleQuickRegister = async (e, course) => {
-    e.stopPropagation(); 
+    e.stopPropagation();
 
     if (!isLoggedIn) {
-      Swal.fire("กรุณาเข้าสู่ระบบ", "โปรดเข้าสู่ระบบก่อนทำการลงทะเบียนเรียนครับ", "warning");
+      Swal.fire(
+        "กรุณาเข้าสู่ระบบ",
+        "โปรดเข้าสู่ระบบก่อนทำการลงทะเบียนเรียนครับ",
+        "warning"
+      );
       return;
     }
 
@@ -122,37 +123,43 @@ export default function CoursesPage() {
       confirmButtonColor: "#10b981",
       cancelButtonColor: "#64748b",
       confirmButtonText: "ยืนยันลงทะเบียน",
-      cancelButtonText: "ยกเลิก"
+      cancelButtonText: "ยกเลิก",
     }).then(async (result) => {
       if (!result.isConfirmed) return;
 
       setIsSubmitting(course.id);
       try {
-        const { error } = await supabase
-          .from("enrollments")
-          .insert([{ 
+        const { error } = await supabase.from("enrollments").insert([
+          {
             username: username,
             course_id: course.id,
-            full_name: (localStorage.getItem('userFirstName') || '') + ' ' + (localStorage.getItem('userLastName') || ''),
-          }]);
+            full_name:
+              (localStorage.getItem("userFirstName") || "") +
+              " " +
+              (localStorage.getItem("userLastName") || ""),
+          },
+        ]);
 
         if (error) throw error;
 
         const updatedReg = [...registeredCourses, course.id];
         setRegisteredCourses(updatedReg);
-        localStorage.setItem('registeredCourses', JSON.stringify(updatedReg));
-        
+        localStorage.setItem("registeredCourses", JSON.stringify(updatedReg));
+
         await Swal.fire({
           icon: "success",
           title: "ลงทะเบียนสำเร็จ!",
           text: "กำลังพาไปหน้าวิชาเรียนของฉัน...",
           timer: 1500,
-          showConfirmButton: false
+          showConfirmButton: false,
         });
         navigate(PROFILE_PATH);
-
       } catch (err) {
-        Swal.fire("เกิดข้อผิดพลาด", `ไม่สามารถลงทะเบียนได้: ${err.message}`, "error");
+        Swal.fire(
+          "เกิดข้อผิดพลาด",
+          `ไม่สามารถลงทะเบียนได้: ${err.message}`,
+          "error"
+        );
       } finally {
         setIsSubmitting(null);
       }
@@ -170,19 +177,22 @@ export default function CoursesPage() {
       confirmButtonColor: "#10b981",
       cancelButtonColor: "#64748b",
       confirmButtonText: "ยืนยันลงทะเบียน",
-      cancelButtonText: "ยกเลิก"
+      cancelButtonText: "ยกเลิก",
     }).then(async (result) => {
       if (!result.isConfirmed) return;
 
       setIsSubmitting(course.id);
       try {
-        const { error } = await supabase
-          .from("course_teachers") 
-          .insert([{
+        const { error } = await supabase.from("course_teachers").insert([
+          {
             username: username,
             course_id: course.id,
-            teacher_name: (localStorage.getItem('userFirstName') || '') + ' ' + (localStorage.getItem('userLastName') || '')
-          }]);
+            teacher_name:
+              (localStorage.getItem("userFirstName") || "") +
+              " " +
+              (localStorage.getItem("userLastName") || ""),
+          },
+        ]);
 
         if (error) throw error;
 
@@ -193,18 +203,20 @@ export default function CoursesPage() {
           title: "ลงทะเบียนสอนสำเร็จ!",
           text: "คุณได้รับสิทธิ์ในการจัดการห้องเรียนวิชานี้แล้ว",
           timer: 2000,
-          showConfirmButton: false
+          showConfirmButton: false,
         });
-
       } catch (err) {
-        Swal.fire("เกิดข้อผิดพลาด", `ไม่สามารถลงทะเบียนสอนได้: ${err.message}`, "error");
+        Swal.fire(
+          "เกิดข้อผิดพลาด",
+          `ไม่สามารถลงทะเบียนสอนได้: ${err.message}`,
+          "error"
+        );
       } finally {
         setIsSubmitting(null);
       }
     });
   };
 
-  // useMemo ช่วยไม่ให้กรองรายวิชาใหม่เมื่อ State ที่ไม่เกี่ยวข้องเปลี่ยน
   const allowedCourses = useMemo(() => {
     return courses.filter((c) => {
       if (!isStudent) return true;
@@ -267,48 +279,138 @@ export default function CoursesPage() {
     });
   }, [allowedCourses, activeCategory, activeLevel, search]);
 
-  // ✏️ ทางลัดแก้ไขรายวิชา (ใช้หน้าต่างเดียวกับ TeacherProfilePage)
   const handleEditCourse = async (e, course) => {
     e.stopPropagation();
     const updated = await openEditCourseDialog(course.id);
-    if (updated) {
-      setCourses((prev) =>
-        prev.map((c) => (c.id === course.id ? { ...c, ...updated } : c))
-      );
+    if (!updated) return;
+
+    if (updated.deleted) {
+      setCourses((prev) => prev.filter((c) => c.id !== course.id));
+      setTeacherCourses((prev) => prev.filter((id) => id !== course.id));
+      return;
     }
+
+    setCourses((prev) =>
+      prev.map((c) => (c.id === course.id ? { ...c, ...updated } : c))
+    );
   };
 
   const handleCourseAction = (courseId) => {
     navigate(`/course/${courseId}`);
   };
 
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentItems = filtered.slice(indexOfFirstItem, indexOfLastItem);
+  const goToPage = (page) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const indexOfFirstItem = (safePage - 1) * ITEMS_PER_PAGE;
+  const currentItems = filtered.slice(
+    indexOfFirstItem,
+    indexOfFirstItem + ITEMS_PER_PAGE
+  );
+
+  // สร้างรายการหมายเลขหน้า (แสดง 1 ... รอบปัจจุบัน ... ท้าย)
+  const pageNumbers = (() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages = new Set([1, totalPages, safePage, safePage - 1, safePage + 1]);
+    const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+    const result = [];
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] - sorted[i - 1] > 1) result.push("…");
+      result.push(sorted[i]);
+    }
+    return result;
+  })();
 
   return (
     <>
       <Navbar />
 
       {/* ── Hero ── */}
-      <div className="lh-hero" style={{
-        background: "linear-gradient(135deg,#1e3a8a 0%,#2563eb 55%,#7c3aed 100%)",
-        padding: "50px 16px", textAlign: "center", color: "#fff",
-        position: "relative", overflow: "hidden",
-      }}>
-        <div style={{ position: "absolute", top: -50, right: -50, width: 220, height: 220, borderRadius: "50%", background: "rgba(255,255,255,0.05)" }} />
-        <div style={{ position: "absolute", bottom: -70, left: -30, width: 260, height: 260, borderRadius: "50%", background: "rgba(255,255,255,0.04)" }} />
-        
-        <div style={{ position: "relative", zIndex: 2, maxWidth: 800, margin: "0 auto" }}>
-          <p style={{ fontSize: 10, letterSpacing: 2, opacity: 0.8, marginBottom: 8, textTransform: "uppercase" }}>Online Learning Center</p>
-          <h1 style={{ fontSize: "clamp(22px, 4.5vw, 34px)", fontWeight: 700, lineHeight: 1.3, marginBottom: 12 }}>
-            เรียนรู้ทุกวิชา <span style={{ color: "#bfdbfe" }}>กับครูอาจารย์</span>
-          </h1>
-          <p style={{ fontSize: "clamp(12px, 1.8vw, 14px)", opacity: 0.9, marginBottom: 20 }}>เลือกเรียนได้ตามความสนใจ เรียนได้ทุกที่ ทุกเวลา</p>
+      <div
+        className="lh-hero"
+        style={{
+          background:
+            "linear-gradient(135deg,#1e3a8a 0%,#2563eb 55%,#7c3aed 100%)",
+          padding: "50px 16px",
+          textAlign: "center",
+          color: "#fff",
+          position: "relative",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            top: -50,
+            right: -50,
+            width: 220,
+            height: 220,
+            borderRadius: "50%",
+            background: "rgba(255,255,255,0.05)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            bottom: -70,
+            left: -30,
+            width: 260,
+            height: 260,
+            borderRadius: "50%",
+            background: "rgba(255,255,255,0.04)",
+          }}
+        />
 
-          <div style={{ maxWidth: 500, margin: "0 auto", position: "relative" }}>
-            <input 
+        <div
+          style={{
+            position: "relative",
+            zIndex: 2,
+            maxWidth: 800,
+            margin: "0 auto",
+          }}
+        >
+          <p
+            style={{
+              fontSize: 10,
+              letterSpacing: 2,
+              opacity: 0.8,
+              marginBottom: 8,
+              textTransform: "uppercase",
+            }}
+          >
+            Online Learning Center
+          </p>
+          <h1
+            style={{
+              fontSize: "clamp(22px, 4.5vw, 34px)",
+              fontWeight: 700,
+              lineHeight: 1.3,
+              marginBottom: 12,
+            }}
+          >
+            เรียนรู้ทุกวิชา{" "}
+            <span style={{ color: "#bfdbfe" }}>กับครูอาจารย์</span>
+          </h1>
+          <p
+            style={{
+              fontSize: "clamp(12px, 1.8vw, 14px)",
+              opacity: 0.9,
+              marginBottom: 20,
+            }}
+          >
+            เลือกเรียนได้ตามความสนใจ เรียนได้ทุกที่ ทุกเวลา
+          </p>
+
+          <div
+            style={{ maxWidth: 500, margin: "0 auto", position: "relative" }}
+          >
+            <input
               type="text"
               placeholder="ค้นหาชื่อวิชา, รหัสวิชา หรือชื่อผู้สอน..."
               value={search}
@@ -316,14 +418,54 @@ export default function CoursesPage() {
                 setSearch(e.target.value);
                 setCurrentPage(1);
               }}
-              style={{ width: "100%", padding: "12px 16px", paddingLeft: "42px", borderRadius: "12px", border: "none", fontSize: "14px", outline: "none", color: "#1e293b", boxShadow: "0 4px 10px rgba(0,0,0,0.1)" }}
+              style={{
+                width: "100%",
+                padding: "12px 16px",
+                paddingLeft: "42px",
+                borderRadius: "12px",
+                border: "none",
+                fontSize: "14px",
+                outline: "none",
+                color: "#1e293b",
+                boxShadow: "0 4px 10px rgba(0,0,0,0.1)",
+              }}
             />
-            <span style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", fontSize: 16, opacity: 0.5 }}>🔍</span>
+            <span
+              style={{
+                position: "absolute",
+                left: 14,
+                top: "50%",
+                transform: "translateY(-50%)",
+                fontSize: 16,
+                opacity: 0.5,
+              }}
+            >
+              🔍
+            </span>
             {search && (
-              <button onClick={() => {
-                setSearch("");
-                setCurrentPage(1);
-              }} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "#e2e8f0", border: "none", borderRadius: "50%", width: 20, height: 20, cursor: "pointer", color: "#64748b", fontSize: 10, fontWeight: "bold" }}>✕</button>
+              <button
+                onClick={() => {
+                  setSearch("");
+                  setCurrentPage(1);
+                }}
+                style={{
+                  position: "absolute",
+                  right: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "#e2e8f0",
+                  border: "none",
+                  borderRadius: "50%",
+                  width: 20,
+                  height: 20,
+                  cursor: "pointer",
+                  color: "#64748b",
+                  fontSize: 10,
+                  fontWeight: "bold",
+                }}
+              >
+                ✕
+              </button>
             )}
           </div>
         </div>
@@ -366,22 +508,80 @@ export default function CoursesPage() {
 
       <div className="lh-layout">
         {/* Sidebar */}
-        <aside className="lh-sidebar" style={{ width: 260, flexShrink: 0, display: "flex", flexDirection: "column", background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0", boxShadow: "0 1px 8px rgba(0,0,0,0.03)", padding: "16px 8px", position: "sticky", top: 90 }}>
-          <p className="lh-sidebar-title" style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", letterSpacing: 1.8, textTransform: "uppercase", padding: "0 12px", marginBottom: 12 }}>หมวดหมู่</p>
-          
-          <div className="lh-scroll-hint"><span>↔</span> เลื่อนสไลด์ซ้าย-ขวา เพื่อดูหมวดหมู่เพิ่มเติม <span>↔</span></div>
-          
+        <aside
+          className="lh-sidebar"
+          style={{
+            width: 260,
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: "column",
+            background: "#fff",
+            borderRadius: 16,
+            border: "1px solid #e2e8f0",
+            boxShadow: "0 1px 8px rgba(0,0,0,0.03)",
+            padding: "16px 8px",
+            position: "sticky",
+            top: 90,
+          }}
+        >
+          <p
+            className="lh-sidebar-title"
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: "#94a3b8",
+              letterSpacing: 1.8,
+              textTransform: "uppercase",
+              padding: "0 12px",
+              marginBottom: 12,
+            }}
+          >
+            หมวดหมู่
+          </p>
+
+          <div className="lh-scroll-hint">
+            <span>↔</span> เลื่อนสไลด์ซ้าย-ขวา เพื่อดูหมวดหมู่เพิ่มเติม{" "}
+            <span>↔</span>
+          </div>
+
           <div className="lh-scroll-wrapper">
-            <div className="lh-sidebar-inner" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              {visibleCategories.map(cat => {
-                const count = allowedCourses.filter(c => cat.id === "all" || c.category === cat.id).length;
+            <div
+              className="lh-sidebar-inner"
+              style={{ display: "flex", flexDirection: "column", gap: 4 }}
+            >
+              {visibleCategories.map((cat) => {
+                const count = allowedCourses.filter(
+                  (c) => cat.id === "all" || c.category === cat.id
+                ).length;
                 const isActive = activeCategory === cat.id;
-                
+
                 return (
-                  <button key={cat.id} className={`lh-cat-btn${isActive ? " active" : ""}`} onClick={() => { setActiveCategory(cat.id); setCurrentPage(1); }}>
+                  <button
+                    key={cat.id}
+                    className={`lh-cat-btn${isActive ? " active" : ""}`}
+                    onClick={() => {
+                      setActiveCategory(cat.id);
+                      setCurrentPage(1);
+                    }}
+                  >
                     <span style={{ fontSize: 15 }}>{cat.icon}</span>
-                    <span style={{ flex: 1, textAlign: 'left' }}>{cat.label}</span>
-                    <span style={{ background: isActive ? "#2563eb" : "#f1f5f9", color: isActive ? "#fff" : "#64748b", borderRadius: 10, padding: "2px 8px", fontSize: 11, fontWeight: 700, minWidth: 22, textAlign: "center" }}>{count}</span>
+                    <span style={{ flex: 1, textAlign: "left" }}>
+                      {cat.label}
+                    </span>
+                    <span
+                      style={{
+                        background: isActive ? "#2563eb" : "#f1f5f9",
+                        color: isActive ? "#fff" : "#64748b",
+                        borderRadius: 10,
+                        padding: "2px 8px",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        minWidth: 22,
+                        textAlign: "center",
+                      }}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
@@ -391,24 +591,42 @@ export default function CoursesPage() {
 
         {/* Course area */}
         <div style={{ flex: 1, minWidth: 0, width: "100%" }}>
-          
-          <div className="lh-scroll-hint"><span>↔</span> เลื่อนสไลด์เพื่อเปลี่ยนระดับชั้นเรียน <span>↔</span></div>
-          
+          <div className="lh-scroll-hint">
+            <span>↔</span> เลื่อนสไลด์เพื่อเปลี่ยนระดับชั้นเรียน <span>↔</span>
+          </div>
+
           <div className="lh-scroll-wrapper" style={{ marginBottom: 20 }}>
             <div className="lh-level-container" style={{ margin: 0 }}>
               {levels
-                .filter(lvl => !isLoggedIn || userRole === "teacher" || lvl.id === "all" || lvl.id === userLevel || lvl.label === userLevel)
+                .filter(
+                  (lvl) =>
+                    !isLoggedIn ||
+                    userRole === "teacher" ||
+                    lvl.id === "all" ||
+                    lvl.id === userLevel ||
+                    lvl.label === userLevel
+                )
                 .map((lvl) => (
                   <button
                     key={lvl.id}
                     className="lh-level-btn"
-                    onClick={() => { setActiveLevel(lvl.id); setCurrentPage(1); }}
+                    onClick={() => {
+                      setActiveLevel(lvl.id);
+                      setCurrentPage(1);
+                    }}
                     style={{
-                      padding: "8px 18px", borderRadius: "100px", border: "1px solid",
-                      borderColor: activeLevel === lvl.id ? "#2563eb" : "#e2e8f0",
-                      background: activeLevel === lvl.id ? "#2563eb" : "#fff",
+                      padding: "8px 18px",
+                      borderRadius: "100px",
+                      border: "1px solid",
+                      borderColor:
+                        activeLevel === lvl.id ? "#2563eb" : "#e2e8f0",
+                      background:
+                        activeLevel === lvl.id ? "#2563eb" : "#fff",
                       color: activeLevel === lvl.id ? "#fff" : "#64748b",
-                      fontSize: "13px", fontWeight: "600", cursor: "pointer", transition: "all 0.2s",
+                      fontSize: "13px",
+                      fontWeight: "600",
+                      cursor: "pointer",
+                      transition: "all 0.2s",
                     }}
                   >
                     {lvl.label}
@@ -416,24 +634,70 @@ export default function CoursesPage() {
                 ))}
             </div>
           </div>
-          
-          <p style={{ color: "#64748b", fontSize: 12, marginBottom: 14, paddingLeft: 2 }}>
-            พบ <strong style={{ color: "#1e293b" }}>{filtered.length}</strong> รายวิชา
-            {search && <span style={{ color: "#2563eb" }}> · "{search}"</span>}
+
+          <p
+            style={{
+              color: "#64748b",
+              fontSize: 12,
+              marginBottom: 14,
+              paddingLeft: 2,
+            }}
+          >
+            พบ{" "}
+            <strong style={{ color: "#1e293b" }}>{filtered.length}</strong>{" "}
+            รายวิชา
+            {search && (
+              <span style={{ color: "#2563eb" }}> · "{search}"</span>
+            )}
+            {filtered.length > 0 && (
+              <span style={{ color: "#94a3b8" }}>
+                {" "}
+                · แสดง {ITEMS_PER_PAGE} วิชา/หน้า
+                {totalPages > 1 && ` · หน้า ${safePage}/${totalPages}`}
+              </span>
+            )}
           </p>
 
           {loadingCourses ? (
-            <p style={{ textAlign: "center", padding: "40px", color: "#64748b" }}>กำลังโหลดข้อมูลรายวิชาจากฐานข้อมูล...</p>
+            <p
+              style={{
+                textAlign: "center",
+                padding: "40px",
+                color: "#64748b",
+              }}
+            >
+              กำลังโหลดข้อมูลรายวิชาจากฐานข้อมูล...
+            </p>
+          ) : filtered.length === 0 ? (
+            <div
+              style={{
+                textAlign: "center",
+                padding: "48px 20px",
+                background: "#fff",
+                borderRadius: 16,
+                border: "1px dashed #cbd5e1",
+                color: "#64748b",
+              }}
+            >
+              <p style={{ fontSize: 15, fontWeight: 600, margin: "0 0 6px" }}>
+                ไม่พบรายวิชา
+              </p>
+              <p style={{ fontSize: 13, margin: 0, color: "#94a3b8" }}>
+                ลองเปลี่ยนหมวดหมู่ ระดับชั้น หรือคำค้นหา
+              </p>
+            </div>
           ) : (
             <div className="lh-grid">
-              {currentItems.map(course => {
+              {currentItems.map((course) => {
                 const isTeacherAssigned = teacherCourses.includes(course.id);
-                const isStudentRegistered = registeredCourses.includes(course.id);
+                const isStudentRegistered = registeredCourses.includes(
+                  course.id
+                );
                 const courseColor = course.color || "#2563eb";
 
                 return (
-                  <div 
-                    key={course.id} 
+                  <div
+                    key={course.id}
                     className="lh-card"
                     style={{
                       "--course-color": course.color || "#2563eb",
@@ -441,7 +705,12 @@ export default function CoursesPage() {
                     }}
                     onClick={() => handleCourseAction(course.id)}
                   >
-                    <div style={{ height: 4, background: `linear-gradient(90deg,${courseColor},${courseColor}88)` }} />
+                    <div
+                      style={{
+                        height: 4,
+                        background: `linear-gradient(90deg,${courseColor},${courseColor}88)`,
+                      }}
+                    />
 
                     {userRole === "teacher" && (
                       <button
@@ -449,117 +718,270 @@ export default function CoursesPage() {
                         title="แก้ไขข้อมูลรายวิชา"
                         onClick={(e) => handleEditCourse(e, course)}
                       >
-                        ✏️ แก้ไข
+                        แก้ไข
                       </button>
                     )}
 
-                    <div style={{ padding: "18px 14px 14px", textAlign: "center", display: "flex", flexDirection: "column", gap: 4 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "#94a3b8", letterSpacing: "0.5px" }}>{course.subject_code || course.id}</div>
-                      <div style={{ minHeight: "48px", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <h3 style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.4, color: "#1e293b", wordBreak: "break-word" }}>{course.subject}</h3>
+                    <div
+                      style={{
+                        padding: "18px 14px 14px",
+                        textAlign: "center",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: "#94a3b8",
+                          letterSpacing: "0.5px",
+                        }}
+                      >
+                        {course.subject_code || course.id}
                       </div>
-                      <p style={{ fontSize: 12, color: courseColor, fontWeight: 600, margin: 0 }}>{course.teacher || "คุณครูผู้สอน"}</p>
+                      <div
+                        style={{
+                          minHeight: "48px",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <h3
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 700,
+                            lineHeight: 1.4,
+                            color: "#1e293b",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          {course.subject}
+                        </h3>
+                      </div>
+                      <p
+                        style={{
+                          fontSize: 12,
+                          color: courseColor,
+                          fontWeight: 600,
+                          margin: 0,
+                        }}
+                      >
+                        {course.teacher || "คุณครูผู้สอน"}
+                      </p>
                     </div>
-                    
-                    <div style={{ width: "100%", height: 140, overflow: "hidden", background: "#f8fafc" }}>
+
+                    <div
+                      style={{
+                        width: "100%",
+                        height: 140,
+                        overflow: "hidden",
+                        background: "#f8fafc",
+                      }}
+                    >
                       <img
                         className="lh-card-image"
-                        src={course.image || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=500"}
+                        src={
+                          course.image ||
+                          "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=500"
+                        }
                         alt={course.subject || "รายวิชา"}
                         loading="lazy"
                         decoding="async"
                         width="500"
                         height="140"
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        style={{
+  width: "100%",
+  height: "100%",
+  objectFit: "cover",
+  objectPosition: course.image_position || "50% 50%",
+}}
                       />
                     </div>
 
-                    <div style={{ padding: "14px", flex: 1, display: "flex", flexDirection: "column", gap: 12 }}>
-                      <p style={{ fontSize: 12, color: "#64748b", lineHeight: 1.5, flex: 1, margin: 0, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical" }}>
+                    <div
+                      style={{
+                        padding: "14px",
+                        flex: 1,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                      }}
+                    >
+                      <p
+                        style={{
+                          fontSize: 12,
+                          color: "#64748b",
+                          lineHeight: 1.5,
+                          flex: 1,
+                          margin: 0,
+                          overflow: "hidden",
+                          display: "-webkit-box",
+                          WebkitLineClamp: 3,
+                          WebkitBoxOrient: "vertical",
+                        }}
+                      >
                         {course.description || "ไม่มีคำอธิบายรายวิชา"}
                       </p>
-                      
-                      <div style={{ display: "flex", gap: 6, width: "100%", marginTop: "auto" }}>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 6,
+                          width: "100%",
+                          marginTop: "auto",
+                        }}
+                      >
                         {userRole === "teacher" ? (
                           isTeacherAssigned ? (
                             <button
                               className="lh-course-action"
-                              onClick={(e) => { e.stopPropagation(); handleCourseAction(course.id); }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCourseAction(course.id);
+                              }}
                               style={{
-                                width: "100%", padding: "9px", borderRadius: 10, border: "none",
+                                width: "100%",
+                                padding: "9px",
+                                borderRadius: 10,
+                                border: "none",
                                 background: `${courseColor}18`,
                                 color: courseColor,
-                                fontSize: 12, fontWeight: 700, cursor: "pointer", transition: "all 0.2s" 
+                                fontSize: 12,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                transition: "all 0.2s",
                               }}
                             >
                               จัดการห้องเรียน →
                             </button>
                           ) : (
-                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 4, width: "100%" }}>
-                              <button 
-                                onClick={(e) => { e.stopPropagation(); handleCourseAction(course.id); }} 
-                                style={{ 
-                                  padding: "8px 2px", borderRadius: 10, border: "1px solid #cbd5e1", 
-                                  background: "#fff", color: "#475569", fontSize: "11px", fontWeight: 600, cursor: "pointer",
-                                  whiteSpace: "nowrap"
-                                }}
-                              >
-                                🔍 รายละเอียด
-                              </button>
-                              <button 
-                                disabled={isSubmitting === course.id}
-                                onClick={(e) => handleTeacherRegister(e, course)} 
-                                style={{ 
-                                  padding: "8px 2px", borderRadius: 10, border: "none", 
-                                  background: "#2563eb", color: "#fff", fontSize: "11px", fontWeight: 700, cursor: "pointer",
-                                  opacity: isSubmitting === course.id ? 0.6 : 1,
-                                  whiteSpace: "nowrap"
-                                }}
-                              >
-                                {isSubmitting === course.id ? "บันทึก..." : "👨‍🏫 สอนวิชานี้"}
-                              </button>
-                            </div>
-                          )
-                        ) : (
-                          isStudentRegistered ? (
-                            <button
-                              className="lh-course-action"
-                              onClick={(e) => { e.stopPropagation(); handleCourseAction(course.id); }}
+                            <div
                               style={{
-                                width: "100%", padding: "9px", borderRadius: 10, border: "none",
-                                background: `${courseColor}18`,
-                                color: courseColor,
-                                fontSize: 12, fontWeight: 700, cursor: "pointer", transition: "all 0.2s" 
+                                display: "grid",
+                                gridTemplateColumns: "1fr 1.2fr",
+                                gap: 4,
+                                width: "100%",
                               }}
                             >
-                              เข้าสู่ห้องเรียน →
-                            </button>
-                          ) : (
-                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.1fr", gap: 4, width: "100%" }}>
-                              <button 
-                                onClick={(e) => { e.stopPropagation(); handleCourseAction(course.id); }} 
-                                style={{ 
-                                  padding: "8px 2px", borderRadius: 10, border: "1px solid #cbd5e1", 
-                                  background: "#fff", color: "#475569", fontSize: "11px", fontWeight: 600, cursor: "pointer",
-                                  whiteSpace: "nowrap"
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCourseAction(course.id);
+                                }}
+                                style={{
+                                  padding: "8px 2px",
+                                  borderRadius: 10,
+                                  border: "1px solid #cbd5e1",
+                                  background: "#fff",
+                                  color: "#475569",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
                                 }}
                               >
                                 🔍 รายละเอียด
                               </button>
-                              <button 
+                              <button
                                 disabled={isSubmitting === course.id}
-                                onClick={(e) => handleQuickRegister(e, course)} 
-                                style={{ 
-                                  padding: "8px 2px", borderRadius: 10, border: "none", 
-                                  background: "#10b981", color: "#fff", fontSize: "11px", fontWeight: 700, cursor: "pointer",
-                                  opacity: isSubmitting === course.id ? 0.6 : 1,
-                                  whiteSpace: "nowrap"
-                                }}
+                                onClick={(e) =>
+                                  handleTeacherRegister(e, course)
+                                }
+                                style={{
+                                  padding: "8px 2px",
+                                  borderRadius: 10,
+                                  border: "none",
+                                  background: "#2563eb",
+                                  color: "#fff",
+                                  fontSize: "11px",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  opacity:
+                                    isSubmitting === course.id ? 0.6 : 1,
+                                  whiteSpace: "nowrap",
+                                }} 
                               >
-                                {isSubmitting === course.id ? "บันทึก..." : "📝 ลงทะเบียน"}
+                                {isSubmitting === course.id
+                                  ? "บันทึก..."
+                                  : "สอนวิชานี้"}
                               </button>
                             </div>
                           )
+                        ) : isStudentRegistered ? (
+                          <button
+                            className="lh-course-action"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCourseAction(course.id);
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "9px",
+                              borderRadius: 10,
+                              border: "none",
+                              background: `${courseColor}18`,
+                              color: courseColor,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              transition: "all 0.2s",
+                            }}
+                          >
+                            เข้าสู่ห้องเรียน →
+                          </button>
+                        ) : (
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "1fr 1.1fr",
+                              gap: 4,
+                              width: "100%",
+                            }}
+                          >
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCourseAction(course.id);
+                              }}
+                              style={{
+                                padding: "8px 2px",
+                                borderRadius: 10,
+                                border: "1px solid #cbd5e1",
+                                background: "#fff",
+                                color: "#475569",
+                                fontSize: "11px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              🔍 รายละเอียด
+                            </button>
+                            <button
+                              disabled={isSubmitting === course.id}
+                              onClick={(e) => handleQuickRegister(e, course)}
+                              style={{
+                                padding: "8px 2px",
+                                borderRadius: 10,
+                                border: "none",
+                                background: "#10b981",
+                                color: "#fff",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                opacity:
+                                  isSubmitting === course.id ? 0.6 : 1,
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {isSubmitting === course.id
+                                ? "บันทึก..."
+                                : "📝 ลงทะเบียน"}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -569,84 +991,128 @@ export default function CoursesPage() {
             </div>
           )}
 
-          {/* Pagination */}
+          {/* Pagination — แสดงเมื่อมีมากกว่า 1 หน้า */}
           {totalPages > 1 && (
-            <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 5, marginTop: 40, width: "100%" }}>
-              <button 
-                onClick={() => { setCurrentPage(prev => Math.max(prev - 1, 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }} 
-                disabled={currentPage === 1} 
-                style={{ width: 34, height: 34, borderRadius: 8, border: "1px solid #e2e8f0", background: currentPage === 1 ? "#f8fafc" : "#fff", color: currentPage === 1 ? "#94a3b8" : "#1e293b", cursor: currentPage === 1 ? "not-allowed" : "pointer", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center" }}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 6,
+                marginTop: 40,
+                width: "100%",
+                flexWrap: "wrap",
+              }}
+            >
+              <button
+                onClick={() => goToPage(Math.max(safePage - 1, 1))}
+                disabled={safePage === 1}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 8,
+                  border: "1px solid #e2e8f0",
+                  background: safePage === 1 ? "#f8fafc" : "#fff",
+                  color: safePage === 1 ? "#94a3b8" : "#1e293b",
+                  cursor: safePage === 1 ? "not-allowed" : "pointer",
+                  fontSize: 14,
+                  fontWeight: 600,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
               >
-                ◀
+                ‹
               </button>
-              
-              {(() => {
-                const pageNumbers = [];
-                const maxVisible = 4; 
-                
-                let startPage = Math.max(1, currentPage - 1);
-                let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-                
-                if (endPage - startPage + 1 < maxVisible) {
-                  startPage = Math.max(1, endPage - maxVisible + 1);
-                }
 
-                if (startPage > 1) {
-                  pageNumbers.push(
-                    <button key={1} onClick={() => { setCurrentPage(1); window.scrollTo({ top: 0, behavior: "smooth" }); }} style={{ width: 34, height: 34, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", color: "#1e293b", cursor: "pointer", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "center" }}>1</button>
-                  );
-                  if (startPage > 2) {
-                    pageNumbers.push(<span key="ellipsis-start" style={{ color: "#94a3b8", padding: "0 2px", fontSize: 12 }}>...</span>);
-                  }
-                }
+              {pageNumbers.map((item, idx) =>
+                item === "…" ? (
+                  <span
+                    key={`e-${idx}`}
+                    style={{
+                      color: "#94a3b8",
+                      padding: "0 4px",
+                      fontSize: 13,
+                    }}
+                  >
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    onClick={() => goToPage(item)}
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 8,
+                      border:
+                        safePage === item ? "none" : "1px solid #e2e8f0",
+                      background: safePage === item ? "#2563eb" : "#fff",
+                      color: safePage === item ? "#fff" : "#1e293b",
+                      cursor: "pointer",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
 
-                for (let i = startPage; i <= endPage; i++) {
-                  const isCurrent = currentPage === i;
-                  pageNumbers.push(
-                    <button 
-                      key={i} 
-                      onClick={() => { setCurrentPage(i); window.scrollTo({ top: 0, behavior: "smooth" }); }} 
-                      style={{ 
-                        width: 34, height: 34, borderRadius: 8, 
-                        border: isCurrent ? "none" : "1px solid #e2e8f0", 
-                        background: isCurrent ? "#2563eb" : "#fff", 
-                        color: isCurrent ? "#fff" : "#1e293b", 
-                        cursor: "pointer", fontSize: 13, fontWeight: 600, 
-                        display: "flex", alignItems: "center", justifyContent: "center" 
-                      }}
-                    >
-                      {i}
-                    </button>
-                  );
-                }
-
-                if (endPage < totalPages) {
-                  if (endPage < totalPages - 1) {
-                    pageNumbers.push(<span key="ellipsis-end" style={{ color: "#94a3b8", padding: "0 2px", fontSize: 12 }}>...</span>);
-                  }
-                  pageNumbers.push(
-                    <button key={totalPages} onClick={() => { setCurrentPage(totalPages); window.scrollTo({ top: 0, behavior: "smooth" }); }} style={{ width: 34, height: 34, borderRadius: 8, border: "1px solid #e2e8f0", background: "#fff", color: "#1e293b", cursor: "pointer", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "center" }}>{totalPages}</button>
-                  );
-                }
-
-                return pageNumbers;
-              })()}
-
-              <button 
-                onClick={() => { setCurrentPage(prev => Math.min(prev + 1, totalPages)); window.scrollTo({ top: 0, behavior: "smooth" }); }} 
-                disabled={currentPage === totalPages} 
-                style={{ width: 34, height: 34, borderRadius: 8, border: "1px solid #e2e8f0", background: currentPage === totalPages ? "#f8fafc" : "#fff", color: currentPage === totalPages ? "#94a3b8" : "#1e293b", cursor: currentPage === totalPages ? "not-allowed" : "pointer", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center" }}
+              <button
+                onClick={() => goToPage(Math.min(safePage + 1, totalPages))}
+                disabled={safePage === totalPages}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 8,
+                  border: "1px solid #e2e8f0",
+                  background:
+                    safePage === totalPages ? "#f8fafc" : "#fff",
+                  color:
+                    safePage === totalPages ? "#94a3b8" : "#1e293b",
+                  cursor:
+                    safePage === totalPages ? "not-allowed" : "pointer",
+                  fontSize: 14,
+                  fontWeight: 600,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
               >
-                ▶
+                ›
               </button>
+
+              <span
+                style={{
+                  marginLeft: 8,
+                  fontSize: 12,
+                  color: "#64748b",
+                  fontWeight: 500,
+                }}
+              >
+                หน้า {safePage}/{totalPages}
+              </span>
             </div>
           )}
         </div>
       </div>
 
-      <footer style={{ background: "#1e293b", color: "#94a3b8", textAlign: "center", padding: "16px", fontSize: 12, marginTop: 40 }}>
+      <footer
+        style={{
+          background: "#1e293b",
+          color: "#94a3b8",
+          textAlign: "center",
+          padding: "16px",
+          fontSize: 12,
+          marginTop: 40,
+        }}
+      >
         © 2026 LearnHub — ระบบจัดการเรียนรู้ออนไลน์
       </footer>
     </>
-  ); 
+  );
 }

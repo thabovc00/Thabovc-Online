@@ -14,9 +14,14 @@ import ProfilePage from "./ProfilePage";
 import TeacherProfilePage from "./TeacherProfilePage"; // เพิ่มการนำเข้า TeacherProfilePage
 import ScheduleTable from "./ScheduleTable"; // เพิ่มการนำเข้า ScheduleTable
 import DepartmentPage from "./DepartmentPage"; // เพิ่มการนำเข้า DepartmentPage
+import RegistrationFormPage from "./RegistrationFormPage";
+import LoginHistoryPage from "./LoginHistoryPage"; // หน้าประวัติการใช้งาน
+import { ActivityTracker } from "./activityLog"; // บันทึกการเปิดหน้า (ใช้คำนวณ "ใช้งานล่าสุด")
+
 function App() {
   return (
     <BrowserRouter>
+      <ActivityTracker />
       <Routes>
         {/* ✅ บังคับให้หน้าแรกสุด (/) เป็นหน้าคอร์สเรียนตามที่ต้องการ */}
         <Route path="/" element={<HomePage />} />
@@ -36,8 +41,10 @@ function App() {
         <Route path="/exam-midterm" element={<ExamMidterm />} /> {/* เพิ่มเส้นทางสำหรับ ExamMidterm */}
         <Route path="/exam-final" element={<ExamFinal />} /> {/* เพิ่มเส้นทางสำหรับ ExamFinal */}
         <Route path="/department/:slug" element={<DepartmentPage />} /> {/* เพิ่มเส้นทางสำหรับ DepartmentPage */}
+        <Route path="/registration-form" element={<RegistrationFormPage />} />
         {/* หน้าข้อมูลส่วนตัว */}
         <Route path="/profile" element={<ProfilePage />} /> 
+        <Route path="/login-history" element={<LoginHistoryPage />} />
         
         
       </Routes>

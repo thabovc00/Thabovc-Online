@@ -1,9 +1,19 @@
+/* eslint-disable react-hooks/set-state-in-effect */
+/* eslint-disable no-unused-vars */
 /* ExamMidterm.jsx */
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { supabase } from "./supabaseClient";
 import Swal from "sweetalert2";
+import {
+  getExamStatus,
+  useServerNow,
+  formatThaiDateTime,
+  toLocalInputValue,
+  fromLocalInputValue,
+  EXAM_STATUS_STYLE,
+} from "./examStatus";
 
 const BRANCH_STRUCTURE = [
   { branch: "ช่างยนต์", icon: "⚙", years: ["ปวช.1", "ปวช.2", "ปวช.3", "ปวส.1", "ปวส.2"] },
@@ -13,7 +23,7 @@ const BRANCH_STRUCTURE = [
   { branch: "เทคโนโลยีธุรกิจดิจิทัล", icon: "💻", years: ["ปวช.1", "ปวช.2"] },
 ];
 
-const PRIMARY_COLOR = "#0284c7"; // สีฟ้าสำหรับกลางภาค
+const PRIMARY_COLOR = "#E99A16";
 
 export default function ExamMidterm() {
   const navigate = useNavigate();
@@ -28,18 +38,23 @@ export default function ExamMidterm() {
   // ฟอร์มสำหรับเพิ่มรายวิชาใหม่
   const [newSubject, setNewSubject] = useState("");
   const [newLink, setNewLink] = useState("");
+  const [newOpensAt, setNewOpensAt] = useState("");   // เวลาเปิดสอบ (ว่าง = เปิดทันที)
+  const [newClosesAt, setNewClosesAt] = useState(""); // เวลาปิดสอบ (ว่าง = ไม่กำหนด)
 
   // สถานะสำหรับการแก้ไขแบบ Inline
   const [editingId, setEditingId] = useState(null);
   const [editSubject, setEditSubject] = useState("");
   const [editLink, setEditLink] = useState("");
+  const [editOpensAt, setEditOpensAt] = useState("");
+  const [editClosesAt, setEditClosesAt] = useState("");
 
   const userRole = localStorage.getItem("userRole") || "student";
   const isTeacher = userRole === "teacher";
+  const now = useServerNow(); // เวลาที่ซิงก์กับเซิร์ฟเวอร์ และอัปเดตเอง ใช้ตัดสินว่าข้อสอบเปิดอยู่หรือไม่
 
-  const fetchExams = useCallback(async () => {
+  const fetchExams = useCallback(async (silent = false) => {
     if (!selectedBranch || !selectedYear) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const { data, error } = await supabase
         .from("exam_midterm")
@@ -52,14 +67,21 @@ export default function ExamMidterm() {
       setExams(data || []);
     } catch (err) {
       console.error("Error fetching exams:", err.message);
-      Swal.fire({ icon: "error", title: "โหลดข้อมูลไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง", confirmButtonColor: PRIMARY_COLOR });
+      if (!silent) Swal.fire({ icon: "error", title: "โหลดข้อมูลไม่สำเร็จ", text: "กรุณาลองใหม่อีกครั้ง", confirmButtonColor: PRIMARY_COLOR });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedBranch, selectedYear]);
 
   useEffect(() => {
     if (step === 3) fetchExams();
+  }, [step, fetchExams]);
+
+  // รีเฟรชรายการเงียบ ๆ ทุก 60 วินาที เพื่อให้การเปิด/ปิดสอบของครูมีผลกับนักเรียนที่เปิดหน้าค้างไว้
+  useEffect(() => {
+    if (step !== 3) return;
+    const id = setInterval(() => fetchExams(true), 60000);
+    return () => clearInterval(id);
   }, [step, fetchExams]);
 
   // ฟังก์ชันเพิ่มวิชาใหม่
@@ -77,6 +99,13 @@ export default function ExamMidterm() {
 
     if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
 
+    const opensAt = fromLocalInputValue(newOpensAt);
+    const closesAt = fromLocalInputValue(newClosesAt);
+    if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+      Swal.fire({ icon: "warning", title: "เวลาไม่ถูกต้อง", text: "เวลาปิดสอบต้องอยู่หลังเวลาเปิดสอบ", confirmButtonColor: PRIMARY_COLOR });
+      return;
+    }
+
     try {
       setSaving(true);
       const { error } = await supabase.from("exam_midterm").insert([{
@@ -84,6 +113,8 @@ export default function ExamMidterm() {
         year: selectedYear,
         subject_name: cleanSubject,
         link: cleanLink,
+        opens_at: opensAt,
+        closes_at: closesAt,
       }]);
 
       if (error) throw error;
@@ -91,6 +122,8 @@ export default function ExamMidterm() {
       await Swal.fire({ icon: "success", title: "เพิ่มข้อสอบเรียบร้อย", timer: 1200, showConfirmButton: false });
       setNewSubject("");
       setNewLink("");
+      setNewOpensAt("");
+      setNewClosesAt("");
       fetchExams();
     } catch (err) {
       Swal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
@@ -104,6 +137,8 @@ export default function ExamMidterm() {
     setEditingId(item.id);
     setEditSubject(item.subject_name);
     setEditLink(item.link);
+    setEditOpensAt(toLocalInputValue(item.opens_at));
+    setEditClosesAt(toLocalInputValue(item.closes_at));
   };
 
   // ยกเลิกการแก้ไข Inline
@@ -111,6 +146,8 @@ export default function ExamMidterm() {
     setEditingId(null);
     setEditSubject("");
     setEditLink("");
+    setEditOpensAt("");
+    setEditClosesAt("");
   };
 
   // บันทึกการแก้ไข Inline
@@ -128,11 +165,18 @@ export default function ExamMidterm() {
 
     if (!/^https?:\/\//i.test(cleanLink)) cleanLink = `https://${cleanLink}`;
 
+    const opensAt = fromLocalInputValue(editOpensAt);
+    const closesAt = fromLocalInputValue(editClosesAt);
+    if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+      Swal.fire({ icon: "warning", title: "เวลาไม่ถูกต้อง", text: "เวลาปิดสอบต้องอยู่หลังเวลาเปิดสอบ", confirmButtonColor: PRIMARY_COLOR });
+      return;
+    }
+
     try {
       setSaving(true);
       const { error } = await supabase
         .from("exam_midterm")
-        .update({ subject_name: cleanSubject, link: cleanLink })
+        .update({ subject_name: cleanSubject, link: cleanLink, opens_at: opensAt, closes_at: closesAt })
         .eq("id", id);
 
       if (error) throw error;
@@ -169,16 +213,31 @@ export default function ExamMidterm() {
     }
   };
 
-  const handleBack = () => {
-    if (step === 3) {
-      setStep(2);
-      setSelectedYear(null);
-      cancelEditing();
-    } else if (step === 2) {
-      setStep(1);
-      setSelectedBranch(null);
-    } else {
-      navigate("/");
+  // สวิตช์เปิด/ปิดการสอบทันที (ชนะเวลาที่ตั้งไว้เสมอ)
+  // ปิด = นักเรียนเข้าสอบไม่ได้แม้อยู่ในช่วงเวลา / เปิดอีกครั้ง = กลับไปใช้ตามช่วงเวลาที่ตั้งไว้
+  const handleToggleEnabled = async (item) => {
+    if (!isTeacher) return;
+    const willEnable = item.is_enabled === false;
+
+    const result = await Swal.fire({
+      icon: "question",
+      title: willEnable ? "เปิดให้สอบอีกครั้ง?" : "ปิดการสอบวิชานี้ทันที?",
+      text: willEnable
+        ? "นักเรียนจะเข้าสอบได้ตามช่วงเวลาที่กำหนดไว้"
+        : "นักเรียนจะเข้าสอบไม่ได้ทันที แม้อยู่ในช่วงเวลาสอบ",
+      showCancelButton: true,
+      confirmButtonColor: willEnable ? "#16a34a" : "#DC2626",
+      confirmButtonText: willEnable ? "เปิดการสอบ" : "ปิดการสอบ",
+      cancelButtonText: "ยกเลิก",
+    });
+    if (!result.isConfirmed) return;
+
+    try {
+      const { error } = await supabase.from("exam_midterm").update({ is_enabled: willEnable }).eq("id", item.id);
+      if (error) throw error;
+      fetchExams();
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "เปลี่ยนสถานะไม่สำเร็จ", text: err.message, confirmButtonColor: PRIMARY_COLOR });
     }
   };
 
@@ -187,183 +246,313 @@ export default function ExamMidterm() {
   return (
     <div className="exam-app">
       <style>{`
-  /* ดึงฟอนต์ Prompt (อ่านง่าย เด่น มีหัวชัดเจน) และ Sarabun มาใช้งาน */
-  @import url('https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
-  .exam-app {
-    min-height: 100vh;
-    background: #f1f5f9; /* ปรับพื้นหลังให้อ่อนลงเล็กน้อยเพื่อให้การ์ดสีขาวลอยเด่นขึ้น */
-    font-family: 'Prompt', 'Sarabun', sans-serif;
-    color: #0f172a;
-    -webkit-font-smoothing: antialiased;
-  }
+        .exam-app {
+          min-height: 100vh;
+          background: #f8fafc;
+          font-family: 'Plus Jakarta Sans', 'Sarabun', sans-serif;
+          color: #1e293b;
+        }
 
-  .exam-container {
-    max-width: 800px;
-    margin: 0 auto;
-    padding: 16px;
-  }
+        .exam-container {
+          max-width: 800px;
+          margin: 0 auto;
+          padding: 24px 16px;
+        }
 
-  /* Header สไตล์มือถือ */
-  .exam-header {
-    background: #ffffff;
-    border-bottom: 2px solid #e2e8f0;
-    padding: 12px 0;
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.05);
-  }
+        .exam-header {
+          background: #ffffff;
+          border-bottom: 1px solid #e2e8f0;
+          padding: 20px 0;
+          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+        }
 
-  .mobile-nav-bar {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
+        .breadcrumb {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 13px;
+          color: #64748b;
+          margin-bottom: 8px;
+        }
 
-  /* ปุ่มย้อนกลับสไตล์มือถือที่ชัดเจนขึ้น */
-  .mobile-back-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: #e0f2fe; /* สีฟ้าอ่อนคมชัด */
-    border: 1.5px solid ${PRIMARY_COLOR};
-    color: ${PRIMARY_COLOR};
-    cursor: pointer;
-    transition: all 0.15s ease;
-    flex-shrink: 0;
-  }
+        .breadcrumb button {
+          background: none;
+          border: none;
+          color: #3b82f6;
+          cursor: pointer;
+          font-weight: 500;
+          padding: 0;
+        }
 
-  .mobile-back-btn:active {
-    transform: scale(0.92);
-    background: ${PRIMARY_COLOR};
-    color: #ffffff;
-  }
+        .exam-title-area {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
 
-  .back-icon {
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1;
-  }
+        .exam-title {
+          font-size: 22px;
+          font-weight: 700;
+          color: #0f172a;
+          margin: 0;
+        }
 
-  .mobile-nav-title {
-    display: flex;
-    flex-direction: column;
-  }
+        .selection-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+          gap: 14px;
+          margin-top: 20px;
+        }
 
-  .app-subtitle {
-    font-size: 12px;
-    font-weight: 600;
-    color: #64748b;
-    margin-bottom: 2px;
-  }
+        .selection-card {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 20px;
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          cursor: pointer;
+          transition: all 0.2s ease;
+          box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+        }
 
-  .exam-title {
-    font-size: 20px;
-    font-weight: 700;
-    color: #0f172a;
-    margin: 0;
-    line-height: 1.2;
-    letter-spacing: -0.2px;
-  }
+        .selection-card:hover {
+          border-color: ${PRIMARY_COLOR};
+          transform: translateY(-2px);
+          box-shadow: 0 4px 12px rgba(233, 154, 22, 0.1);
+        }
 
-  /* ปรับการ์ดตัวเลือก (ปุ่มสาขา/ชั้นปี) ให้เด่น ปรับตัวหนังสือให้เข้มและคม */
-  .selection-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 14px;
-    margin-top: 16px;
-  }
+        .card-icon {
+          width: 48px;
+          height: 48px;
+          border-radius: 10px;
+          background: #fffbeb;
+          color: ${PRIMARY_COLOR};
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 22px;
+          flex-shrink: 0;
+        }
 
-  .selection-card {
-    background: #ffffff;
-    border: 2px solid #cbd5e1; /* เพิ่มขอบให้เห็นเขตรูปทรงปุ่มชัดเจน */
-    border-radius: 16px;
-    padding: 18px 20px;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  }
+        .card-info h3 {
+          margin: 0 0 4px 0;
+          font-size: 15px;
+          font-weight: 600;
+          color: #1e293b;
+        }
 
-  .selection-card:hover, .selection-card:active {
-    border-color: ${PRIMARY_COLOR};
-    transform: translateY(-2px);
-    box-shadow: 0 10px 15px -3px rgba(2, 132, 199, 0.15), 0 4px 6px -4px rgba(2, 132, 199, 0.1);
-    background: #f0f9ff;
-  }
+        .card-info span {
+          font-size: 12px;
+          color: #64748b;
+        }
 
-  /* กล่องไอคอนในการ์ด */
-  .card-icon {
-    width: 52px;
-    height: 52px;
-    border-radius: 14px;
-    background: #e0f2fe;
-    color: ${PRIMARY_COLOR};
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 24px;
-    flex-shrink: 0;
-    border: 1px solid #bae6fd;
-  }
+        .exam-form-card {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 20px;
+          margin-bottom: 24px;
+          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+        }
 
-  /* ตัวหนังสือในปุ่มการ์ด */
-  .card-info h3 {
-    margin: 0 0 4px 0;
-    font-size: 17px;
-    font-weight: 700; /* สไตล์เข้ม ตัวใหญ่ อ่านง่าย */
-    color: #0f172a;
-    line-height: 1.3;
-  }
+        .form-group {
+          margin-bottom: 12px;
+        }
 
-  .card-info span {
-    font-size: 13px;
-    font-weight: 500;
-    color: #475569; /* ปรับสีข้อความย่อยให้เข้มขึ้น */
-  }
+        .form-group label {
+          display: block;
+          font-size: 13px;
+          font-weight: 600;
+          color: #475569;
+          margin-bottom: 4px;
+        }
 
-  /* ลูกศรชี้ขวาเพิ่มมิติว่าคลิกได้ */
-  .card-arrow {
-    margin-left: auto;
-    font-size: 20px;
-    font-weight: 700;
-    color: #94a3b8;
-  }
+        .form-group input {
+          width: 100%;
+          padding: 8px 12px;
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          font-size: 14px;
+          outline: none;
+          transition: border-color 0.2s;
+          box-sizing: border-box;
+        }
 
-  .selection-card:hover .card-arrow {
-    color: ${PRIMARY_COLOR};
-  }
-`}</style>
+        .form-group input:focus {
+          border-color: ${PRIMARY_COLOR};
+          box-shadow: 0 0 0 3px rgba(233, 154, 22, 0.15);
+        }
+
+        .exam-list {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .exam-item {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 18px 20px;
+          transition: box-shadow 0.2s, border-color 0.2s;
+        }
+
+        .exam-item.editing {
+          border-color: ${PRIMARY_COLOR};
+          background: #fffdfa;
+        }
+
+        .exam-item-content {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 16px;
+        }
+
+        .exam-details h4 {
+          margin: 0 0 6px 0;
+          font-size: 16px;
+          font-weight: 600;
+          color: #0f172a;
+        }
+
+        .exam-link-text {
+          font-size: 12px;
+          color: #64748b;
+          word-break: break-all;
+        }
+
+        .exam-actions {
+          display: flex;
+          gap: 8px;
+          flex-shrink: 0;
+        }
+
+        .btn {
+          padding: 8px 16px;
+          border-radius: 8px;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          border: none;
+          transition: background 0.2s, opacity 0.2s;
+          text-decoration: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+
+        .btn-sm {
+          padding: 6px 12px;
+          font-size: 12px;
+        }
+
+        .btn-primary {
+          background: ${PRIMARY_COLOR};
+          color: white;
+        }
+        .btn-primary:hover { opacity: 0.9; }
+
+        .btn-secondary {
+          background: #f1f5f9;
+          color: #475569;
+        }
+        .btn-secondary:hover { background: #e2e8f0; }
+
+        .btn-danger {
+          background: #fef2f2;
+          color: #dc2626;
+        }
+        .btn-danger:hover { background: #fee2e2; }
+
+        .empty-state {
+          text-align: center;
+          padding: 40px 20px;
+          color: #64748b;
+          background: #ffffff;
+          border-radius: 12px;
+          border: 1px solid #e2e8f0;
+        }
+
+        .form-hint {
+          font-size: 12px;
+          color: #94a3b8;
+          margin: 0 0 12px 0;
+        }
+
+        .status-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 3px 10px;
+          border-radius: 100px;
+          margin-bottom: 6px;
+        }
+        .status-open { background: #ecfdf5; color: #047857; }
+        .status-upcoming { background: #fffbeb; color: #b45309; }
+        .status-closed { background: #f1f5f9; color: #475569; }
+        .status-disabled { background: #fef2f2; color: #b91c1c; }
+
+        .exam-meta {
+          font-size: 12px;
+          color: #64748b;
+          margin-bottom: 4px;
+        }
+
+        .btn-disabled {
+          background: #e2e8f0;
+          color: #94a3b8;
+          cursor: not-allowed;
+        }
+
+        .btn-warning { background: #fffbeb; color: #b45309; }
+        .btn-warning:hover { background: #fef3c7; }
+        .btn-success { background: #ecfdf5; color: #047857; }
+        .btn-success:hover { background: #d1fae5; }
+
+        @media (max-width: 640px) {
+          .exam-item-content {
+            flex-direction: column;
+            align-items: flex-start;
+          }
+          .exam-actions {
+            width: 100%;
+            justify-content: flex-end;
+          }
+        }
+      `}</style>
 
       <Navbar />
 
-      {/* Mobile App Style Header */}
       <div className="exam-header">
         <div className="exam-container">
-          <div className="mobile-nav-bar">
-            {/* ปุ่มย้อนกลับสไตล์แอปมือถือ (มีกรอบวงกลม กดง่าย ไม่พลาด) */}
-            <button className="mobile-back-btn" onClick={handleBack} aria-label="ย้อนกลับ">
-              <span className="back-icon">‹</span>
-            </button>
-            
-            <div className="mobile-nav-title">
-              <span className="app-subtitle">
-                {step === 1 && "ระบบสอบกลางภาค"}
-                {step === 2 && `สาขา: ${selectedBranch}`}
-                {step === 3 && `${selectedBranch} / ${selectedYear}`}
-              </span>
-              <h1 className="exam-title">
-                {step === 1 && "เลือกสาขาวิชา"}
-                {step === 2 && "เลือกระดับชั้นปี"}
-                {step === 3 && "รายการข้อสอบ"}
-              </h1>
-            </div>
+          <div className="breadcrumb">
+            <button onClick={() => { setStep(1); setSelectedBranch(null); setSelectedYear(null); cancelEditing(); }}>หน้าแรก</button>
+            {step > 1 && (
+              <>
+                <span>/</span>
+                <button onClick={() => { setStep(2); setSelectedYear(null); cancelEditing(); }}>{selectedBranch}</button>
+              </>
+            )}
+            {step > 2 && (
+              <>
+                <span>/</span>
+                <span>{selectedYear}</span>
+              </>
+            )}
+          </div>
+          <div className="exam-title-area">
+            <h1 className="exam-title">
+              {step === 1 && "เลือกสาขาวิชาสอบกลางภาค"}
+              {step === 2 && `สาขา: ${selectedBranch}`}
+              {step === 3 && `ระดับชั้น: ${selectedYear}`}
+            </h1>
           </div>
         </div>
       </div>
@@ -398,7 +587,7 @@ export default function ExamMidterm() {
                 <div className="card-icon">📚</div>
                 <div className="card-info">
                   <h3>{year}</h3>
-                  <span>คลิกเพื่อดูข้อสอบกลางภาค</span>
+                  <span>คลิกเพื่อดูข้อสอบ</span>
                 </div>
               </div>
             ))}
@@ -410,14 +599,14 @@ export default function ExamMidterm() {
             {/* ฟอร์มสำหรับเพิ่มรายวิชาใหม่ */}
             {isTeacher && (
               <div className="exam-form-card">
-                <h3 style={{ margin: "0 0 12px 0", fontSize: "15px" }}>➕ เพิ่มรายวิชาสอบกลางภาคใหม่</h3>
+                <h3 style={{ margin: "0 0 12px 0", fontSize: "15px" }}>➕ เพิ่มรายวิชาสอบใหม่</h3>
                 <form onSubmit={handleAddSubject}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                     <div className="form-group">
                       <label>ชื่อรายวิชา</label>
                       <input
                         type="text"
-                        placeholder="เช่น คณิตศาสตร์วิศวกรรม"
+                        placeholder="เช่น การเขียนโปรแกรม"
                         value={newSubject}
                         onChange={(e) => setNewSubject(e.target.value)}
                         required
@@ -434,6 +623,27 @@ export default function ExamMidterm() {
                       />
                     </div>
                   </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div className="form-group">
+                      <label>เวลาเปิดสอบ (ไม่บังคับ)</label>
+                      <input
+                        type="datetime-local"
+                        value={newOpensAt}
+                        onChange={(e) => setNewOpensAt(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>เวลาปิดสอบ (ไม่บังคับ)</label>
+                      <input
+                        type="datetime-local"
+                        value={newClosesAt}
+                        onChange={(e) => setNewClosesAt(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <p className="form-hint">
+                    ใช้เวลาประเทศไทย • เว้นเวลาเปิดว่าง = เปิดสอบทันที • เว้นเวลาปิดว่าง = ไม่กำหนดเวลาปิด
+                  </p>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                     {saving ? "กำลังบันทึก..." : "+ เพิ่มข้อสอบ"}
                   </button>
@@ -447,11 +657,13 @@ export default function ExamMidterm() {
                 <div className="empty-state">กำลังโหลดข้อมูล...</div>
               ) : exams.length === 0 ? (
                 <div className="empty-state">
-                  <p style={{ margin: 0, fontWeight: 500 }}>ยังไม่มีรายการข้อสอบกลางภาคในระดับชั้นนี้</p>
+                  <p style={{ margin: 0, fontWeight: 500 }}>ยังไม่มีรายการข้อสอบในระดับชั้นนี้</p>
                 </div>
               ) : (
                 exams.map((item) => {
                   const isEditingThis = editingId === item.id;
+                  const status = getExamStatus(item, now);
+                  const canEnter = isTeacher || status.state === "open"; // ครูเปิดลิงก์ดูได้เสมอ นักเรียนต้องรอให้เปิดสอบ
 
                   return (
                     <div key={item.id} className={`exam-item ${isEditingThis ? "editing" : ""}`}>
@@ -476,6 +688,25 @@ export default function ExamMidterm() {
                               required
                             />
                           </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                            <div className="form-group">
+                              <label>เวลาเปิดสอบ</label>
+                              <input
+                                type="datetime-local"
+                                value={editOpensAt}
+                                onChange={(e) => setEditOpensAt(e.target.value)}
+                              />
+                            </div>
+                            <div className="form-group">
+                              <label>เวลาปิดสอบ</label>
+                              <input
+                                type="datetime-local"
+                                value={editClosesAt}
+                                onChange={(e) => setEditClosesAt(e.target.value)}
+                              />
+                            </div>
+                          </div>
+                          <p className="form-hint">ล้างช่องเวลาเพื่อไม่กำหนดเวลา (ว่างเปิด = เปิดทันที, ว่างปิด = ไม่กำหนดปิด)</p>
                           <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
                             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                               {saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
@@ -490,14 +721,37 @@ export default function ExamMidterm() {
                         <div className="exam-item-content">
                           <div className="exam-details">
                             <h4>{item.subject_name}</h4>
-                            <div className="exam-link-text">{item.link}</div>
-                          </div>
-                          <div className="exam-actions">
-                            <a className="btn btn-primary btn-sm" href={item.link} target="_blank" rel="noreferrer">
-                              เข้าสอบ ↗
-                            </a>
+                            <div className={`status-badge status-${status.state}`}>
+                              {EXAM_STATUS_STYLE[status.state].icon} {status.label}
+                            </div>
+                            <div className="exam-meta">{status.detail}</div>
                             {isTeacher && (
                               <>
+                                <div className="exam-meta">
+                                  เปิด: {item.opens_at ? formatThaiDateTime(item.opens_at) : "ทันที"} • ปิด: {item.closes_at ? formatThaiDateTime(item.closes_at) : "ไม่กำหนด"}
+                                </div>
+                                <div className="exam-link-text">{item.link}</div>
+                              </>
+                            )}
+                          </div>
+                          <div className="exam-actions">
+                            {canEnter ? (
+                              <a className="btn btn-primary btn-sm" href={item.link} target="_blank" rel="noreferrer">
+                                เข้าสอบ ↗
+                              </a>
+                            ) : (
+                              <span className="btn btn-disabled btn-sm" aria-disabled="true">
+                                {status.state === "upcoming" ? "ยังไม่เปิดสอบ" : "ปิดการสอบ"}
+                              </span>
+                            )}
+                            {isTeacher && (
+                              <>
+                                <button
+                                  className={`btn btn-sm ${item.is_enabled === false ? "btn-success" : "btn-warning"}`}
+                                  onClick={() => handleToggleEnabled(item)}
+                                >
+                                  {item.is_enabled === false ? "▶ เปิดสอบ" : "⏸ ปิดสอบ"}
+                                </button>
                                 <button className="btn btn-secondary btn-sm" onClick={() => startEditing(item)}>
                                   แก้ไข
                                 </button>

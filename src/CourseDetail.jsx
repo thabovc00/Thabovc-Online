@@ -1,15 +1,21 @@
 /* eslint-disable react-hooks/set-state-in-effect */
-import { useState, useEffect } from "react"; 
+import { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import Swal from 'sweetalert2';
-import { supabase } from "./supabaseClient"; 
+import Swal from "sweetalert2";
+import { supabase } from "./supabaseClient";
 
 const DEFAULT_LESSONS = [
   { title: "บทที่ 1: แนะนำบทเรียนเบื้องต้น" },
-  { title: "บทที่ 2: เนื้อหาหลักประจำวิชา" }
+  { title: "บทที่ 2: เนื้อหาหลักประจำวิชา" },
 ];
 
-const MAX_LESSONS = 10; // รายวิชาหนึ่งมีได้สูงสุด 10 บท
+const MAX_LESSONS = 10;
+
+const DEFAULT_AVATAR =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 155"><rect width="120" height="155" fill="#e2e8f0"/><circle cx="60" cy="58" r="26" fill="#94a3b8"/><path d="M12 155c0-30 22-50 48-50s48 20 48 50z" fill="#94a3b8"/></svg>`
+  );
 
 export default function CourseDetail() {
   const { courseId } = useParams();
@@ -17,25 +23,25 @@ export default function CourseDetail() {
 
   const [course, setCourse] = useState(null);
   const [loadingCourse, setLoadingCourse] = useState(true);
-  const [teacherAvatar, setTeacherAvatar] = useState(""); // เก็บลิงก์รูปครูจากตาราง teachers
+  const [teachers, setTeachers] = useState([]);
 
-  const [isLoggedIn] = useState(localStorage.getItem('isLoggedIn') === 'true');
+  const [isLoggedIn] = useState(localStorage.getItem("isLoggedIn") === "true");
   const [registeredCourses, setRegisteredCourses] = useState([]);
-  
-  const [userRole] = useState(localStorage.getItem("userRole") || "student"); 
+
+  const [userRole] = useState(localStorage.getItem("userRole") || "student");
   const [currentUsername] = useState(localStorage.getItem("userName") || "");
-  
-  const [dbLessons, setDbLessons] = useState({}); 
-  const [editLessons, setEditLessons] = useState({}); 
-  const [courseLessons, setCourseLessons] = useState([]); 
-  
+
+  const [dbLessons, setDbLessons] = useState({});
+  const [editLessons, setEditLessons] = useState({});
+  const [courseLessons, setCourseLessons] = useState([]);
+
   const [editContent, setEditContent] = useState("");
   const [editObjectives, setEditObjectives] = useState("");
   const [editCompetencies, setEditCompetencies] = useState("");
 
-  const [isEditing, setIsEditing] = useState(false); 
+  const [isEditing, setIsEditing] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 992);
-  const [savingLesson, setSavingLesson] = useState(null); // index ของบทที่กำลังบันทึก
+  const [savingLesson, setSavingLesson] = useState(null);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 992);
@@ -49,21 +55,23 @@ export default function CourseDetail() {
     window.scrollTo(0, 0);
     setLoadingCourse(true);
     setCourse(null);
-    setTeacherAvatar("");
+    setTeachers([]);
     setDbLessons({});
     setEditLessons({});
     setRegisteredCourses([]);
 
-    // โหลดข้อมูลหลักของรายวิชาแยกจากข้อมูลเสริม
-    // เพื่อไม่ให้รูปครู/ลิงก์บทเรียน/การลงทะเบียนทำให้หน้าเปิดช้า
+    const coursePromise = supabase
+      .from("courses")
+      .select(
+        "id, subject, subject_code, category, teacher, color, content, objectives, competencies, lessons, image, created_by"
+      )
+      .eq("id", courseId)
+      .maybeSingle()
+      .then((res) => res);
+
     const fetchCourseDetail = async () => {
       try {
-        const { data, error } = await supabase
-          .from("courses")
-          .select("id, subject, subject_code, category, teacher, color, content, objectives, competencies, lessons, image")
-          .eq("id", courseId)
-          .maybeSingle();
-
+        const { data, error } = await coursePromise;
         if (error) throw error;
         if (cancelled) return;
 
@@ -75,42 +83,58 @@ export default function CourseDetail() {
           setEditCompetencies(data.competencies || "");
         }
       } catch (err) {
-        if (!cancelled) {
-          console.error("Error fetching course detail:", err.message);
-        }
+        if (!cancelled) console.error("Error fetching course detail:", err.message);
       } finally {
         if (!cancelled) setLoadingCourse(false);
       }
     };
 
-    const fetchTeacherAvatar = async () => {
+    // ดึงครูเฉพาะที่ผูกใน course_teachers — ไม่ดึง teachers ทั้งตาราง
+    const fetchCourseTeachers = async () => {
       try {
-        const { data: ctData, error: ctError } = await supabase
+        const { data: ctData, error: ctErr } = await supabase
           .from("course_teachers")
           .select("username")
-          .eq("course_id", courseId)
-          .maybeSingle();
+          .eq("course_id", courseId);
 
-        if (ctError) throw ctError;
-        if (!ctData?.username || cancelled) return;
+        if (ctErr) throw ctErr;
+        if (cancelled) return;
 
-        const { data: teacherData, error: teacherError } = await supabase
+        const usernames = [
+          ...new Set((ctData || []).map((r) => r.username).filter(Boolean)),
+        ];
+
+        if (usernames.length === 0) return;
+
+        const { data: rows, error: rowsError } = await supabase
           .from("teachers")
-          .select("avatar_url")
-          .eq("username", ctData.username)
-          .maybeSingle();
+          .select("username, first_name, last_name, avatar_url")
+          .in("username", usernames);
 
-        if (teacherError) throw teacherError;
-        if (!cancelled && teacherData?.avatar_url) {
-          setTeacherAvatar(teacherData.avatar_url);
-        }
+        if (rowsError) throw rowsError;
+        if (cancelled) return;
+
+        const toTeacher = (t) => ({
+          username: t.username,
+          name: `${t.first_name || ""} ${t.last_name || ""}`.trim() || t.username,
+          avatarUrl: t.avatar_url || "",
+        });
+
+        setTeachers(
+          (rows || [])
+            .map(toTeacher)
+            .sort(
+              (a, b) =>
+                usernames.indexOf(a.username) - usernames.indexOf(b.username)
+            )
+        );
       } catch (err) {
-        if (!cancelled) {
-          console.error("Error fetching teacher avatar:", err.message);
-        }
+        if (!cancelled)
+          console.error("Error fetching course teachers:", err.message);
       }
     };
 
+    // เฉพาะนักเรียนที่ล็อกอิน
     const fetchRegisteredCourses = async () => {
       if (!isLoggedIn || !currentUsername || userRole !== "student") return;
 
@@ -125,9 +149,8 @@ export default function CourseDetail() {
           setRegisteredCourses(data.map((item) => item.course_id));
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled)
           console.error("Error fetching enrollments:", err.message);
-        }
       }
     };
 
@@ -146,22 +169,20 @@ export default function CourseDetail() {
           lessonsMap[item.lesson_number] = {
             url: item.url || "",
             title: item.title || "",
-            quiz_url: item.quiz_url || ""
+            quiz_url: item.quiz_url || "",
           };
         });
 
         setDbLessons(lessonsMap);
         setEditLessons(lessonsMap);
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled)
           console.error("Error fetching dynamic lessons:", err.message);
-        }
       }
     };
 
-    // ส่งคำขอพร้อมกัน แทนการรอข้อมูลแต่ละชุดต่อกัน
     fetchCourseDetail();
-    fetchTeacherAvatar();
+    fetchCourseTeachers();
     fetchRegisteredCourses();
     fetchDynamicLessons();
 
@@ -170,18 +191,82 @@ export default function CourseDetail() {
     };
   }, [isLoggedIn, courseId, currentUsername, userRole]);
 
-  if (loadingCourse) return <div style={{ padding: 100, textAlign: 'center', fontSize: 18, color: '#64748b' }}>กำลังโหลดข้อมูลรายวิชา...</div>;
-  if (!course) return <div style={{ padding: 100, textAlign: 'center', fontSize: 20 }}>ไม่พบรายวิชาที่ท่านต้องการในระบบ</div>;
+  if (loadingCourse) {
+    return (
+      <div
+        style={{
+          padding: 100,
+          textAlign: "center",
+          fontSize: 18,
+          color: "#64748b",
+        }}
+      >
+        กำลังโหลดข้อมูลรายวิชา...
+      </div>
+    );
+  }
+
+  if (!course) {
+    return (
+      <div style={{ padding: 100, textAlign: "center", fontSize: 20 }}>
+        ไม่พบรายวิชาที่ท่านต้องการในระบบ
+      </div>
+    );
+  }
 
   const isRegistered = registeredCourses.includes(course.id);
-  const isTeacherOfThisCourse = userRole === "teacher"; 
+
+  // ครูแก้ไขได้เฉพาะวิชาที่ตัวเองถูกผูก หรือเป็นผู้สร้างวิชา
+  const isTeacherOfThisCourse =
+    userRole === "teacher" &&
+    (teachers.some((t) => t.username === currentUsername) ||
+      course.created_by === currentUsername);
+
   const courseColor = course.color || "#2563eb";
 
-  // ข้อมูลรายวิชา 3 ส่วนในหน้ารายละเอียด (คำอธิบายสั้นของการ์ดไม่เกี่ยวข้องกับส่วนนี้)
+  const sidebarTeachers =
+    teachers.length > 0
+      ? teachers
+      : [
+          {
+            username: "",
+            name: course.teacher || "ยังไม่ระบุผู้สอน",
+            avatarUrl: "",
+          },
+        ];
+  const teacherNames = sidebarTeachers.map((t) => t.name).join(", ");
+
   const infoFields = [
-    { key: "content", icon: "📌", title: "คำอธิบายรายวิชา", value: course.content, empty: "ยังไม่ได้ระบุคำอธิบายรายวิชา", edit: editContent, setEdit: setEditContent, placeholder: "" },
-    { key: "objectives", icon: "🎯", title: "จุดประสงค์รายวิชา", value: course.objectives, empty: "ยังไม่ได้ระบุจุดประสงค์รายวิชา", edit: editObjectives, setEdit: setEditObjectives, placeholder: "พิมพ์ได้หลายข้อ ขึ้นบรรทัดใหม่เพื่อแยกแต่ละข้อ" },
-    { key: "competencies", icon: "⚡", title: "สมรรถนะรายวิชา", value: course.competencies, empty: "ยังไม่ได้ระบุสมรรถนะรายวิชา", edit: editCompetencies, setEdit: setEditCompetencies, placeholder: "พิมพ์ได้หลายข้อ ขึ้นบรรทัดใหม่เพื่อแยกแต่ละข้อ" },
+    {
+      key: "content",
+      icon: "📌",
+      title: "คำอธิบายรายวิชา",
+      value: course.content,
+      empty: "ยังไม่ได้ระบุคำอธิบายรายวิชา",
+      edit: editContent,
+      setEdit: setEditContent,
+      placeholder: "",
+    },
+    {
+      key: "objectives",
+      icon: "🎯",
+      title: "จุดประสงค์รายวิชา",
+      value: course.objectives,
+      empty: "ยังไม่ได้ระบุจุดประสงค์รายวิชา",
+      edit: editObjectives,
+      setEdit: setEditObjectives,
+      placeholder: "พิมพ์ได้หลายข้อ ขึ้นบรรทัดใหม่เพื่อแยกแต่ละข้อ",
+    },
+    {
+      key: "competencies",
+      icon: "⚡",
+      title: "สมรรถนะรายวิชา",
+      value: course.competencies,
+      empty: "ยังไม่ได้ระบุสมรรถนะรายวิชา",
+      edit: editCompetencies,
+      setEdit: setEditCompetencies,
+      placeholder: "พิมพ์ได้หลายข้อ ขึ้นบรรทัดใหม่เพื่อแยกแต่ละข้อ",
+    },
   ];
 
   const teacherContactTitle = dbLessons[99]?.title || "ติดต่อสอบถามคุณครู";
@@ -189,48 +274,58 @@ export default function CourseDetail() {
 
   const handleContactTeacher = () => {
     if (teacherContactLink) {
-      window.open(teacherContactLink, '_blank');
+      window.open(teacherContactLink, "_blank");
     } else {
-      Swal.fire({ title: "ไม่พบข้อมูลการติดต่อ", text: "คุณครูประจำวิชายังไม่ได้แนบช่องทางการติดต่อไว้ครับ", icon: "info" });
+      Swal.fire({
+        title: "ไม่พบข้อมูลการติดต่อ",
+        text: "คุณครูประจำวิชายังไม่ได้แนบช่องทางการติดต่อไว้ครับ",
+        icon: "info",
+      });
     }
   };
 
   const handleRegister = () => {
     if (!isLoggedIn) {
-      Swal.fire({ icon: 'warning', title: 'กรุณาเข้าสู่ระบบก่อน', confirmButtonText: 'ไปหน้าล็อกอิน', showCancelButton: true }).then((res) => {
-        if (res.isConfirmed) navigate('/login');
+      Swal.fire({
+        icon: "warning",
+        title: "กรุณาเข้าสู่ระบบก่อน",
+        confirmButtonText: "ไปหน้าล็อกอิน",
+        showCancelButton: true,
+      }).then((res) => {
+        if (res.isConfirmed) navigate("/login");
       });
       return;
     }
 
-    // ล็อกอินแล้ว แต่ยังไม่ได้ลงทะเบียนวิชานี้
     Swal.fire({
-      icon: 'info',
-      title: 'ยังไม่ได้ลงทะเบียนวิชานี้',
-      text: 'กรุณาลงทะเบียนเรียนวิชานี้ก่อน จึงจะเข้าเรียนได้',
-      confirmButtonText: 'ไปหน้าลงทะเบียน',
+      icon: "info",
+      title: "ยังไม่ได้ลงทะเบียนวิชานี้",
+      text: "กรุณาลงทะเบียนเรียนวิชานี้ก่อน จึงจะเข้าเรียนได้",
+      confirmButtonText: "ไปหน้าลงทะเบียน",
       showCancelButton: true,
-      cancelButtonText: 'ปิด'
+      cancelButtonText: "ปิด",
     }).then((res) => {
-      if (res.isConfirmed) navigate('/courses');
+      if (res.isConfirmed) navigate("/courses");
     });
   };
 
-  // 💾 บันทึกเฉพาะบทที่กดปุ่ม (ไม่ต้องเลื่อนขึ้นไปกดบันทึกด้านบน)
   const handleSaveLesson = async (index) => {
     const lesson = courseLessons[index];
     const row = {
       course_id: course.id,
       lesson_number: index,
       url: editLessons[index]?.url ?? dbLessons[index]?.url ?? "",
-      title: editLessons[index]?.title ?? dbLessons[index]?.title ?? lesson.title,
-      quiz_url: editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? ""
+      title:
+        editLessons[index]?.title ??
+        dbLessons[index]?.title ??
+        lesson.title,
+      quiz_url:
+        editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? "",
     };
 
     try {
       setSavingLesson(index);
 
-      // เก็บรายการบทเรียน (กรณีเพิ่มบทใหม่) พร้อมกัน
       const { error: courseErr } = await supabase
         .from("courses")
         .update({ lessons: courseLessons })
@@ -239,13 +334,23 @@ export default function CourseDetail() {
 
       const { error: linkErr } = await supabase
         .from("course_links")
-        .upsert([row], { onConflict: 'course_id,lesson_number' });
+        .upsert([row], { onConflict: "course_id,lesson_number" });
       if (linkErr) throw linkErr;
 
-      setDbLessons((prev) => ({ ...prev, [index]: { url: row.url, title: row.title, quiz_url: row.quiz_url } }));
+      setDbLessons((prev) => ({
+        ...prev,
+        [index]: { url: row.url, title: row.title, quiz_url: row.quiz_url },
+      }));
       setCourse((prev) => ({ ...prev, lessons: courseLessons }));
 
-      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `บันทึกบทที่ ${index + 1} แล้ว`, showConfirmButton: false, timer: 1500 });
+      Swal.fire({
+        toast: true,
+        position: "top-end",
+        icon: "success",
+        title: `บันทึกบทที่ ${index + 1} แล้ว`,
+        showConfirmButton: false,
+        timer: 1500,
+      });
     } catch (err) {
       Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
     } finally {
@@ -253,49 +358,64 @@ export default function CourseDetail() {
     }
   };
 
-  // ➕ เพิ่มบท (สูงสุด MAX_LESSONS บท)
   const handleAddLesson = () => {
     if (courseLessons.length >= MAX_LESSONS) {
-      Swal.fire("เพิ่มบทไม่ได้", `รายวิชาหนึ่งมีได้สูงสุด ${MAX_LESSONS} บท`, "info");
+      Swal.fire(
+        "เพิ่มบทไม่ได้",
+        `รายวิชาหนึ่งมีได้สูงสุด ${MAX_LESSONS} บท`,
+        "info"
+      );
       return;
     }
-    setCourseLessons([...courseLessons, { title: `บทที่ ${courseLessons.length + 1}: บทเรียนใหม่` }]);
+    setCourseLessons([
+      ...courseLessons,
+      { title: `บทที่ ${courseLessons.length + 1}: บทเรียนใหม่` },
+    ]);
   };
 
-  // 🗑️ ลบบท: ถามยืนยัน → เลื่อนลิงก์ของบทถัดไปขึ้นมาแทน → บันทึกลงฐานข้อมูลทันที
   const handleDeleteLesson = async (index) => {
-    const title = editLessons[index]?.title ?? dbLessons[index]?.title ?? courseLessons[index]?.title ?? `บทที่ ${index + 1}`;
+    const title =
+      editLessons[index]?.title ??
+      dbLessons[index]?.title ??
+      courseLessons[index]?.title ??
+      `บทที่ ${index + 1}`;
 
     const result = await Swal.fire({
-      icon: 'warning',
+      icon: "warning",
       title: `ลบบทที่ ${index + 1}?`,
       text: `"${title}" รวมถึงลิงก์เรียนและแบบทดสอบของบทนี้จะถูกลบถาวร`,
       showCancelButton: true,
-      confirmButtonColor: '#ef4444',
-      cancelButtonColor: '#64748b',
-      confirmButtonText: 'ใช่, ลบบทนี้',
-      cancelButtonText: 'ยกเลิก'
+      confirmButtonColor: "#ef4444",
+      cancelButtonColor: "#64748b",
+      confirmButtonText: "ใช่, ลบบทนี้",
+      cancelButtonText: "ยกเลิก",
     });
     if (!result.isConfirmed) return;
 
-    // ถ้าชื่อบทขึ้นต้นว่า "บทที่ N:" ให้เปลี่ยนเลขตามลำดับใหม่
     const renumber = (t, oldNo, newNo) =>
-      typeof t === "string" ? t.replace(new RegExp(`^บทที่\\s*${oldNo}\\s*:`), `บทที่ ${newNo}:`) : t;
+      typeof t === "string"
+        ? t.replace(new RegExp(`^บทที่\\s*${oldNo}\\s*:`), `บทที่ ${newNo}:`)
+        : t;
 
-    // เลื่อนข้อมูลของบทหลังบทที่ลบขึ้นมา 1 ลำดับ (บทที่ 99 = ช่องทางติดต่อครู คงเดิม)
     const shift = (map) => {
       const next = {};
       Object.keys(map).forEach((key) => {
         const n = Number(key);
         if (n === 99) next[99] = map[key];
         else if (n < index) next[n] = map[key];
-        else if (n > index) next[n - 1] = { ...map[key], title: renumber(map[key].title, n + 1, n) };
+        else if (n > index)
+          next[n - 1] = {
+            ...map[key],
+            title: renumber(map[key].title, n + 1, n),
+          };
       });
       return next;
     };
 
     const newLessons = courseLessons
-      .map((l, i) => (i > index ? { ...l, title: renumber(l.title, i + 1, i) } : l))
+      .map((l, i) =>
+        i > index ? { ...l, title: renumber(l.title, i + 1, i) } : l
+      )
       .filter((_, i) => i !== index);
     const newDb = shift(dbLessons);
     const newEdit = shift(editLessons);
@@ -307,25 +427,27 @@ export default function CourseDetail() {
         .eq("id", course.id);
       if (courseErr) throw courseErr;
 
-      // เขียนลิงก์ที่บันทึกไว้แล้วของบทหลังจากนี้ทับลำดับใหม่
       const rows = newLessons
-        .map((_, i) => (newDb[i] ? {
-          course_id: course.id,
-          lesson_number: i,
-          url: newDb[i].url || "",
-          title: newDb[i].title || "",
-          quiz_url: newDb[i].quiz_url || ""
-        } : null))
+        .map((_, i) =>
+          newDb[i]
+            ? {
+                course_id: course.id,
+                lesson_number: i,
+                url: newDb[i].url || "",
+                title: newDb[i].title || "",
+                quiz_url: newDb[i].quiz_url || "",
+              }
+            : null
+        )
         .filter(Boolean);
 
       if (rows.length > 0) {
         const { error: upsertErr } = await supabase
           .from("course_links")
-          .upsert(rows, { onConflict: 'course_id,lesson_number' });
+          .upsert(rows, { onConflict: "course_id,lesson_number" });
         if (upsertErr) throw upsertErr;
       }
 
-      // ลบแถวลำดับท้ายที่ไม่ใช้แล้ว (ไม่แตะบทที่ 99)
       const { error: delErr } = await supabase
         .from("course_links")
         .delete()
@@ -339,13 +461,19 @@ export default function CourseDetail() {
       setEditLessons(newEdit);
       setCourse((prev) => ({ ...prev, lessons: newLessons }));
 
-      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'ลบบทเรียนแล้ว', showConfirmButton: false, timer: 1500 });
+      Swal.fire({
+        toast: true,
+        position: "top-end",
+        icon: "success",
+        title: "ลบบทเรียนแล้ว",
+        showConfirmButton: false,
+        timer: 1500,
+      });
     } catch (err) {
       Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
     }
   };
 
-  // ยกเลิกการแก้ไข: คืนค่าทุกช่องกลับเป็นข้อมูลที่บันทึกล่าสุด
   const handleCancelEdit = () => {
     setEditLessons(dbLessons);
     setEditContent(course.content || "");
@@ -358,14 +486,14 @@ export default function CourseDetail() {
   const handleSaveChanges = async () => {
     try {
       Swal.showLoading();
-      
+
       const { error: courseUpdateErr } = await supabase
         .from("courses")
-        .update({ 
+        .update({
           lessons: courseLessons,
           content: editContent,
           objectives: editObjectives,
-          competencies: editCompetencies
+          competencies: editCompetencies,
         })
         .eq("id", course.id);
 
@@ -375,21 +503,28 @@ export default function CourseDetail() {
         course_id: course.id,
         lesson_number: index,
         url: editLessons[index]?.url ?? dbLessons[index]?.url ?? "",
-        title: editLessons[index]?.title ?? dbLessons[index]?.title ?? lesson.title,
-        quiz_url: editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? ""
+        title:
+          editLessons[index]?.title ??
+          dbLessons[index]?.title ??
+          lesson.title,
+        quiz_url:
+          editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? "",
       }));
 
       upsertData.push({
         course_id: course.id,
         lesson_number: 99,
         url: editLessons[99]?.url ?? dbLessons[99]?.url ?? "",
-        title: editLessons[99]?.title ?? dbLessons[99]?.title ?? "ติดต่อสอบถามคุณครู",
-        quiz_url: ""
+        title:
+          editLessons[99]?.title ??
+          dbLessons[99]?.title ??
+          "ติดต่อสอบถามคุณครู",
+        quiz_url: "",
       });
 
       const { error: linksErr } = await supabase
         .from("course_links")
-        .upsert(upsertData, { onConflict: 'course_id,lesson_number' });
+        .upsert(upsertData, { onConflict: "course_id,lesson_number" });
 
       if (linksErr) throw linksErr;
 
@@ -398,18 +533,33 @@ export default function CourseDetail() {
         lessons: courseLessons,
         content: editContent,
         objectives: editObjectives,
-        competencies: editCompetencies
+        competencies: editCompetencies,
       });
 
       setIsEditing(false);
-      Swal.fire({ icon: 'success', title: 'บันทึกข้อมูลสำเร็จ!', timer: 1500, showConfirmButton: false });
+      Swal.fire({
+        icon: "success",
+        title: "บันทึกข้อมูลสำเร็จ!",
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (err) {
       Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
     }
   };
 
-  // ปุ่มใหญ่สำหรับ "เข้าเรียน" / "ทำแบบทดสอบ" ให้นักเรียนกดง่าย
-  const renderBigLink = ({ url, canAccess, color, icon, label, hint, emptyLabel, emptyHint, emptyTitle, emptyText }) => {
+  const renderBigLink = ({
+    url,
+    canAccess,
+    color,
+    icon,
+    label,
+    hint,
+    emptyLabel,
+    emptyHint,
+    emptyTitle,
+    emptyText,
+  }) => {
     const hasUrl = !!url;
     return (
       <a
@@ -418,169 +568,575 @@ export default function CourseDetail() {
         target="_blank"
         rel="noreferrer"
         onClick={(e) => {
-          if (!canAccess) { e.preventDefault(); handleRegister(); }
-          else if (!hasUrl) { e.preventDefault(); Swal.fire(emptyTitle, emptyText, "info"); }
+          if (!canAccess) {
+            e.preventDefault();
+            handleRegister();
+          } else if (!hasUrl) {
+            e.preventDefault();
+            Swal.fire(emptyTitle, emptyText, "info");
+          }
         }}
         style={{
-          flex: "1 1 260px", display: "flex", alignItems: "center", gap: 14,
-          padding: "16px 18px", borderRadius: 16, textDecoration: "none", boxSizing: "border-box",
+          flex: "1 1 260px",
+          display: "flex",
+          alignItems: "center",
+          gap: 14,
+          padding: "16px 18px",
+          borderRadius: 16,
+          textDecoration: "none",
+          boxSizing: "border-box",
           background: hasUrl ? color : "#f1f5f9",
           color: hasUrl ? "#fff" : "#94a3b8",
           border: hasUrl ? `2px solid ${color}` : "2px dashed #cbd5e1",
           boxShadow: hasUrl ? "0 6px 16px rgba(0,0,0,0.12)" : "none",
-          cursor: hasUrl || !canAccess ? "pointer" : "not-allowed"
+          cursor: hasUrl || !canAccess ? "pointer" : "not-allowed",
         }}
       >
-        <span style={{ width: 46, height: 46, flexShrink: 0, borderRadius: "50%", background: hasUrl ? "rgba(255,255,255,0.22)" : "#e2e8f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>
+        <span
+          style={{
+            width: 46,
+            height: 46,
+            flexShrink: 0,
+            borderRadius: "50%",
+            background: hasUrl ? "rgba(255,255,255,0.22)" : "#e2e8f0",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: 22,
+          }}
+        >
           {hasUrl ? icon : "🚫"}
         </span>
-        <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-          <span style={{ fontSize: 17, fontWeight: 800, lineHeight: 1.3 }}>{hasUrl ? label : emptyLabel}</span>
-          <span style={{ fontSize: 13, fontWeight: 500, opacity: hasUrl ? 0.92 : 1 }}>
-            {!canAccess ? "🔒 ลงทะเบียนเรียนก่อนจึงจะเข้าได้" : hasUrl ? hint : emptyHint}
+        <span
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            minWidth: 0,
+          }}
+        >
+          <span style={{ fontSize: 17, fontWeight: 800, lineHeight: 1.3 }}>
+            {hasUrl ? label : emptyLabel}
+          </span>
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 500,
+              opacity: hasUrl ? 0.92 : 1,
+            }}
+          >
+            {!canAccess
+              ? "🔒 ลงทะเบียนเรียนก่อนจึงจะเข้าได้"
+              : hasUrl
+              ? hint
+              : emptyHint}
           </span>
         </span>
-        {hasUrl && <span style={{ marginLeft: "auto", fontSize: 26, fontWeight: 700, lineHeight: 1 }}>›</span>}
+        {hasUrl && (
+          <span
+            style={{
+              marginLeft: "auto",
+              fontSize: 26,
+              fontWeight: 700,
+              lineHeight: 1,
+            }}
+          >
+            ›
+          </span>
+        )}
       </a>
     );
   };
 
-  const miniLabel = { fontSize: 12, fontWeight: 600, color: "#475569", display: "block", marginBottom: 4 };
+  const miniLabel = {
+    fontSize: 12,
+    fontWeight: 600,
+    color: "#475569",
+    display: "block",
+    marginBottom: 4,
+  };
 
   return (
-    <div style={{ background: "#f8fafc", minHeight: "100vh", fontFamily: "'Sarabun', sans-serif" }}>
+    <div
+      style={{
+        background: "#f8fafc",
+        minHeight: "100vh",
+        fontFamily: "'Sarabun', sans-serif",
+      }}
+    >
       <style>{`
         .cd-big-link { transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease; }
         .cd-big-link:hover { transform: translateY(-2px); filter: brightness(1.06); box-shadow: 0 10px 22px rgba(0,0,0,0.18) !important; }
         .cd-big-link:active { transform: translateY(0); }
       `}</style>
-      <nav style={{ background: "#fff", padding: isMobile ? "12px 16px" : "15px 30px", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", gap: 10 }}>
-        <Link to="/courses" style={{ color: "#2563eb", textDecoration: "none", fontSize: 14, fontWeight: "600", padding: "6px 12px", borderRadius: "8px", background: "#f1f5f9" }}>← ย้อนกลับ</Link>
+
+      <nav
+        style={{
+          background: "#fff",
+          padding: isMobile ? "12px 16px" : "15px 30px",
+          borderBottom: "1px solid #e2e8f0",
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+        }}
+      >
+        <Link
+          to="/courses"
+          style={{
+            color: "#2563eb",
+            textDecoration: "none",
+            fontSize: 14,
+            fontWeight: "600",
+            padding: "6px 12px",
+            borderRadius: "8px",
+            background: "#f1f5f9",
+          }}
+        >
+          ← ย้อนกลับ
+        </Link>
         <span>/</span>
-        <span style={{ color: "#1e293b", fontWeight: 600, fontSize: 13 }}>{course.subject}</span>
+        <span style={{ color: "#1e293b", fontWeight: 600, fontSize: 13 }}>
+          {course.subject}
+        </span>
       </nav>
 
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: isMobile ? "16px" : "30px 20px" }}>
+      <div
+        style={{
+          maxWidth: 1200,
+          margin: "0 auto",
+          padding: isMobile ? "16px" : "30px 20px",
+        }}
+      >
         <header style={{ marginBottom: 24 }}>
-          <h1 style={{ fontSize: isMobile ? 22 : 32, fontWeight: 800, color: "#1e293b", marginBottom: 8 }}>{course.subject}</h1>
+          <h1
+            style={{
+              fontSize: isMobile ? 22 : 32,
+              fontWeight: 800,
+              color: "#1e293b",
+              marginBottom: 8,
+            }}
+          >
+            {course.subject}
+          </h1>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <span style={{ background: `${courseColor}15`, color: courseColor, padding: "4px 12px", borderRadius: 20, fontSize: 11, fontWeight: 700 }}>{course.category?.toUpperCase()}</span>
-            <span style={{ color: "#94a3b8", fontSize: 13 }}>• สอนโดย {course.teacher}</span>
+            <span
+              style={{
+                background: `${courseColor}15`,
+                color: courseColor,
+                padding: "4px 12px",
+                borderRadius: 20,
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              {course.category?.toUpperCase()}
+            </span>
+            <span style={{ color: "#94a3b8", fontSize: 13 }}>
+              • สอนโดย {teacherNames}
+            </span>
           </div>
         </header>
 
-        <div style={{ display: "flex", flexDirection: isMobile ? "column-reverse" : "row", gap: 30, alignItems: "start" }}>
-          
+        <div
+          style={{
+            display: "flex",
+            flexDirection: isMobile ? "column-reverse" : "row",
+            gap: 30,
+            alignItems: "start",
+          }}
+        >
           <main style={{ flex: 1, width: "100%", minWidth: 0 }}>
             {userRole === "teacher" && isTeacherOfThisCourse && (
-              <div style={{ background: "#f0fdf4", border: "1px dashed #22c55e", borderRadius: 24, padding: "20px", marginBottom: 30, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                style={{
+                  background: "#f0fdf4",
+                  border: "1px dashed #22c55e",
+                  borderRadius: 24,
+                  padding: "20px",
+                  marginBottom: 30,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
                 <div>
-                  <h3 style={{ margin: 0, color: "#166534", fontSize: 15 }}>เมนูจัดการรายวิชาและบทเรียน 👋</h3>
-                  <p style={{ margin: "4px 0 0", color: "#15803d", fontSize: 13 }}>เพิ่ม/ลบบทเรียน, ใส่ลิงก์เข้าเรียน, ลิงก์ข้อสอบ และแก้ไขคำอธิบาย จุดประสงค์ สมรรถนะรายวิชา</p>
+                  <h3 style={{ margin: 0, color: "#166534", fontSize: 15 }}>
+                    เมนูจัดการรายวิชาและบทเรียน 👋
+                  </h3>
+                  <p
+                    style={{
+                      margin: "4px 0 0",
+                      color: "#15803d",
+                      fontSize: 13,
+                    }}
+                  >
+                    เพิ่ม/ลบบทเรียน, ใส่ลิงก์เข้าเรียน, ลิงก์ข้อสอบ
+                    และแก้ไขคำอธิบาย จุดประสงค์ สมรรถนะรายวิชา
+                  </p>
                 </div>
                 {!isEditing ? (
-                  <button onClick={() => setIsEditing(true)} style={{ background: "#22c55e", color: "#fff", border: "none", padding: "10px 20px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>⚙️ แก้ไขข้อมูล & บทเรียน</button>
+                  <button
+                    onClick={() => setIsEditing(true)}
+                    style={{
+                      background: "#22c55e",
+                      color: "#fff",
+                      border: "none",
+                      padding: "10px 20px",
+                      borderRadius: 10,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    แก้ไขข้อมูล & บทเรียน
+                  </button>
                 ) : (
                   <div style={{ display: "flex", gap: 10 }}>
-                    <button onClick={handleSaveChanges} style={{ background: "#16a34a", color: "#fff", border: "none", padding: "10px 16px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>💾 บันทึกทั้งหมด</button>
-                    <button onClick={handleCancelEdit} style={{ background: "#64748b", color: "#fff", border: "none", padding: "10px 16px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>ยกเลิก</button>
+                    <button
+                      onClick={handleSaveChanges}
+                      style={{
+                        background: "#16a34a",
+                        color: "#fff",
+                        border: "none",
+                        padding: "10px 16px",
+                        borderRadius: 10,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      💾 บันทึกทั้งหมด
+                    </button>
+                    <button
+                      onClick={handleCancelEdit}
+                      style={{
+                        background: "#64748b",
+                        color: "#fff",
+                        border: "none",
+                        padding: "10px 16px",
+                        borderRadius: 10,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ยกเลิก
+                    </button>
                   </div>
                 )}
               </div>
             )}
 
             {isEditing && isTeacherOfThisCourse && (
-              <div style={{ background: "#fff", padding: "20px 30px", borderRadius: 24, border: "2px solid #22c55e", marginBottom: 25 }}>
-                <h3 style={{ margin: "0 0 16px 0", color: "#166534", fontSize: 16 }}>📇 ช่องทางการติดต่อคุณครูประจำวิชา</h3>
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div
+                style={{
+                  background: "#fff",
+                  padding: "20px 30px",
+                  borderRadius: 24,
+                  border: "2px solid #22c55e",
+                  marginBottom: 25,
+                }}
+              >
+                <h3
+                  style={{
+                    margin: "0 0 16px 0",
+                    color: "#166534",
+                    fontSize: 16,
+                  }}
+                >
+                  📇 ช่องทางการติดต่อคุณครูประจำวิชา
+                </h3>
+                <div
+                  style={{ display: "flex", flexDirection: "column", gap: 12 }}
+                >
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 600, color: "#475569", display: "block", marginBottom: 6 }}>ชื่อช่องทางติดต่อ:</label>
-                    <input 
+                    <label
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "#475569",
+                        display: "block",
+                        marginBottom: 6,
+                      }}
+                    >
+                      ชื่อช่องทางติดต่อ:
+                    </label>
+                    <input
                       type="text"
                       value={editLessons[99]?.title ?? teacherContactTitle}
-                      onChange={(e) => setEditLessons({
-                        ...editLessons,
-                        99: { ...(editLessons[99] || { url: teacherContactLink }), title: e.target.value }
-                      })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 14 }}
+                      onChange={(e) =>
+                        setEditLessons({
+                          ...editLessons,
+                          99: {
+                            ...(editLessons[99] || {
+                              url: teacherContactLink,
+                            }),
+                            title: e.target.value,
+                          },
+                        })
+                      }
+                      style={{
+                        width: "100%",
+                        padding: "10px 14px",
+                        borderRadius: 10,
+                        border: "1px solid #cbd5e1",
+                        fontSize: 14,
+                      }}
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 600, color: "#475569", display: "block", marginBottom: 6 }}>ลิงก์ช่องทางติดต่อ:</label>
-                    <input 
+                    <label
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "#475569",
+                        display: "block",
+                        marginBottom: 6,
+                      }}
+                    >
+                      ลิงก์ช่องทางติดต่อ:
+                    </label>
+                    <input
                       type="text"
                       value={editLessons[99]?.url ?? teacherContactLink}
-                      onChange={(e) => setEditLessons({
-                        ...editLessons,
-                        99: { ...(editLessons[99] || { title: teacherContactTitle }), url: e.target.value }
-                      })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 14 }}
+                      onChange={(e) =>
+                        setEditLessons({
+                          ...editLessons,
+                          99: {
+                            ...(editLessons[99] || {
+                              title: teacherContactTitle,
+                            }),
+                            url: e.target.value,
+                          },
+                        })
+                      }
+                      style={{
+                        width: "100%",
+                        padding: "10px 14px",
+                        borderRadius: 10,
+                        border: "1px solid #cbd5e1",
+                        fontSize: 14,
+                      }}
                     />
                   </div>
                 </div>
               </div>
             )}
 
-            <section style={{ background: "#fff", padding: "30px", borderRadius: 24, border: "1px solid #e2e8f0", marginBottom: 30 }}>
+            <section
+              style={{
+                background: "#fff",
+                padding: "30px",
+                borderRadius: 24,
+                border: "1px solid #e2e8f0",
+                marginBottom: 30,
+              }}
+            >
               {isEditing && isTeacherOfThisCourse ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 20,
+                  }}
+                >
                   {infoFields.map((f) => (
                     <div key={f.key}>
-                      <label style={{ fontSize: 13, fontWeight: 700, color: "#1e293b", display: "block", marginBottom: 6 }}>{f.icon} แก้ไข{f.title}:</label>
+                      <label
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: "#1e293b",
+                          display: "block",
+                          marginBottom: 6,
+                        }}
+                      >
+                        {f.icon} แก้ไข{f.title}:
+                      </label>
                       <textarea
                         value={f.edit}
                         placeholder={f.placeholder}
                         onChange={(e) => f.setEdit(e.target.value)}
-                        style={{ width: "100%", padding: "10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14, minHeight: 80, boxSizing: "border-box" }}
+                        style={{
+                          width: "100%",
+                          padding: "10px",
+                          borderRadius: 8,
+                          border: "1px solid #cbd5e1",
+                          fontSize: 14,
+                          minHeight: 80,
+                          boxSizing: "border-box",
+                        }}
                       />
                     </div>
                   ))}
                 </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 20,
+                  }}
+                >
                   {infoFields.map((f) => (
                     <div key={f.key}>
-                      <h2 style={{ fontSize: 15, fontWeight: 700, color: "#1e293b", margin: "0 0 6px" }}>{f.icon} {f.title}</h2>
-                      <p style={{ color: "#475569", lineHeight: 1.6, fontSize: 14, margin: 0, whiteSpace: "pre-line" }}>{f.value || f.empty}</p>
+                      <h2
+                        style={{
+                          fontSize: 15,
+                          fontWeight: 700,
+                          color: "#1e293b",
+                          margin: "0 0 6px",
+                        }}
+                      >
+                        {f.icon} {f.title}
+                      </h2>
+                      <p
+                        style={{
+                          color: "#475569",
+                          lineHeight: 1.6,
+                          fontSize: 14,
+                          margin: 0,
+                          whiteSpace: "pre-line",
+                        }}
+                      >
+                        {f.value || f.empty}
+                      </p>
                     </div>
                   ))}
                 </div>
               )}
             </section>
 
-            <section style={{ background: "#fff", padding: "30px", borderRadius: 24, border: "1px solid #e2e8f0" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-                <h2 style={{ fontSize: 18, fontWeight: 700, color: "#1e293b", margin: 0 }}>📚 หัวข้อบทเรียนและแบบทดสอบท้ายบท</h2>
+            <section
+              style={{
+                background: "#fff",
+                padding: "30px",
+                borderRadius: 24,
+                border: "1px solid #e2e8f0",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 20,
+                }}
+              >
+                <h2
+                  style={{
+                    fontSize: 18,
+                    fontWeight: 700,
+                    color: "#1e293b",
+                    margin: 0,
+                  }}
+                >
+                  📚 หัวข้อบทเรียนและแบบทดสอบท้ายบท
+                </h2>
                 {isEditing && isTeacherOfThisCourse && (
-                  <button 
+                  <button
                     onClick={handleAddLesson}
                     disabled={courseLessons.length >= MAX_LESSONS}
-                    style={{ background: courseLessons.length >= MAX_LESSONS ? "#cbd5e1" : "#2563eb", color: "#fff", border: "none", padding: "8px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: courseLessons.length >= MAX_LESSONS ? "not-allowed" : "pointer" }}
+                    style={{
+                      background:
+                        courseLessons.length >= MAX_LESSONS
+                          ? "#cbd5e1"
+                          : "#2563eb",
+                      color: "#fff",
+                      border: "none",
+                      padding: "8px 16px",
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor:
+                        courseLessons.length >= MAX_LESSONS
+                          ? "not-allowed"
+                          : "pointer",
+                    }}
                   >
-                    {courseLessons.length >= MAX_LESSONS ? `ครบ ${MAX_LESSONS} บทแล้ว` : `➕ เพิ่มบทเรียนใหม่ (${courseLessons.length}/${MAX_LESSONS})`}
+                    {courseLessons.length >= MAX_LESSONS
+                      ? `ครบ ${MAX_LESSONS} บทแล้ว`
+                      : `➕ เพิ่มบทเรียนใหม่ (${courseLessons.length}/${MAX_LESSONS})`}
                   </button>
                 )}
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div
+                style={{ display: "flex", flexDirection: "column", gap: 16 }}
+              >
                 {courseLessons.length === 0 && (
-                  <p style={{ textAlign: "center", color: "#94a3b8", fontSize: 14, padding: "20px 0", margin: 0 }}>ยังไม่มีบทเรียนในรายวิชานี้</p>
+                  <p
+                    style={{
+                      textAlign: "center",
+                      color: "#94a3b8",
+                      fontSize: 14,
+                      padding: "20px 0",
+                      margin: 0,
+                    }}
+                  >
+                    ยังไม่มีบทเรียนในรายวิชานี้
+                  </p>
                 )}
                 {courseLessons.map((lesson, index) => {
-                  const activeTitle = editLessons[index]?.title ?? dbLessons[index]?.title ?? lesson.title;
-                  const activeLink = editLessons[index]?.url ?? dbLessons[index]?.url ?? "";
-                  const activeQuiz = editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? "";
+                  const activeTitle =
+                    editLessons[index]?.title ??
+                    dbLessons[index]?.title ??
+                    lesson.title;
+                  const activeLink =
+                    editLessons[index]?.url ?? dbLessons[index]?.url ?? "";
+                  const activeQuiz =
+                    editLessons[index]?.quiz_url ??
+                    dbLessons[index]?.quiz_url ??
+                    "";
                   const canAccess = isRegistered || userRole === "teacher";
-                  const inputStyle = { width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14 };
+                  const inputStyle = {
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #cbd5e1",
+                    fontSize: 14,
+                  };
 
                   return (
-                    <div key={index} style={{ padding: 18, background: "#f8fafc", borderRadius: 16, border: "1px solid #e2e8f0" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                        <span style={{ fontSize: 13, fontWeight: 700, color: courseColor, background: `${courseColor}15`, padding: "3px 12px", borderRadius: 20 }}>บทที่ {index + 1}</span>
+                    <div
+                      key={index}
+                      style={{
+                        padding: 18,
+                        background: "#f8fafc",
+                        borderRadius: 16,
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 12,
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: courseColor,
+                            background: `${courseColor}15`,
+                            padding: "3px 12px",
+                            borderRadius: 20,
+                          }}
+                        >
+                          บทที่ {index + 1}
+                        </span>
                         {isEditing && isTeacherOfThisCourse && (
-                          <button 
+                          <button
                             onClick={() => handleDeleteLesson(index)}
-                            style={{ background: "#fee2e2", color: "#dc2626", border: "none", padding: "2px 8px", borderRadius: 6, fontSize: 11, cursor: "pointer" }}
+                            style={{
+                              background: "#fee2e2",
+                              color: "#dc2626",
+                              border: "none",
+                              padding: "2px 8px",
+                              borderRadius: 6,
+                              fontSize: 11,
+                              cursor: "pointer",
+                            }}
                           >
                             🗑️ ลบบทนี้
                           </button>
@@ -588,60 +1144,142 @@ export default function CourseDetail() {
                       </div>
 
                       {isEditing && isTeacherOfThisCourse ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 12,
+                          }}
+                        >
                           <div>
                             <label style={miniLabel}>ชื่อหัวข้อบทเรียน</label>
-                            <input 
-                              type="text" 
+                            <input
+                              type="text"
                               value={activeTitle}
                               placeholder="ชื่อหัวข้อบทเรียน..."
-                              onChange={(e) => setEditLessons({ ...editLessons, [index]: { ...editLessons[index], title: e.target.value } })}
+                              onChange={(e) =>
+                                setEditLessons({
+                                  ...editLessons,
+                                  [index]: {
+                                    ...editLessons[index],
+                                    title: e.target.value,
+                                  },
+                                })
+                              }
                               style={inputStyle}
                             />
                           </div>
                           <div>
-                            <label style={miniLabel}>🔗 ลิงก์เข้าเรียน (Zoom / Meet / Video)</label>
-                            <input 
-                              type="text" 
+                            <label style={miniLabel}>
+                              🔗 ลิงก์เข้าเรียน (Zoom / Meet / Video)
+                            </label>
+                            <input
+                              type="text"
                               value={activeLink}
                               placeholder="วางลิงก์ห้องเรียน..."
-                              onChange={(e) => setEditLessons({ ...editLessons, [index]: { ...editLessons[index], url: e.target.value } })}
+                              onChange={(e) =>
+                                setEditLessons({
+                                  ...editLessons,
+                                  [index]: {
+                                    ...editLessons[index],
+                                    url: e.target.value,
+                                  },
+                                })
+                              }
                               style={inputStyle}
                             />
                           </div>
                           <div>
-                            <label style={miniLabel}>📝 ลิงก์แบบทดสอบท้ายบท (Google Forms / Quizizz)</label>
-                            <input 
-                              type="text" 
+                            <label style={miniLabel}>
+                              📝 ลิงก์แบบทดสอบท้ายบท (Google Forms / Quizizz)
+                            </label>
+                            <input
+                              type="text"
                               value={activeQuiz}
                               placeholder="วางลิงก์แบบทดสอบ..."
-                              onChange={(e) => setEditLessons({ ...editLessons, [index]: { ...editLessons[index], quiz_url: e.target.value } })}
-                              style={{ ...inputStyle, border: "1px solid #bbf7d0", background: "#f0fdf4" }}
+                              onChange={(e) =>
+                                setEditLessons({
+                                  ...editLessons,
+                                  [index]: {
+                                    ...editLessons[index],
+                                    quiz_url: e.target.value,
+                                  },
+                                })
+                              }
+                              style={{
+                                ...inputStyle,
+                                border: "1px solid #bbf7d0",
+                                background: "#f0fdf4",
+                              }}
                             />
                           </div>
                           <button
                             onClick={() => handleSaveLesson(index)}
                             disabled={savingLesson === index}
-                            style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#16a34a", color: "#fff", fontSize: 15, fontWeight: 700, cursor: savingLesson === index ? "wait" : "pointer", opacity: savingLesson === index ? 0.7 : 1 }}
+                            style={{
+                              width: "100%",
+                              padding: "12px",
+                              borderRadius: 12,
+                              border: "none",
+                              background: "#16a34a",
+                              color: "#fff",
+                              fontSize: 15,
+                              fontWeight: 700,
+                              cursor:
+                                savingLesson === index ? "wait" : "pointer",
+                              opacity: savingLesson === index ? 0.7 : 1,
+                            }}
                           >
-                            {savingLesson === index ? "⏳ กำลังบันทึก..." : `💾 บันทึกบทที่ ${index + 1}`}
+                            {savingLesson === index
+                              ? "⏳ กำลังบันทึก..."
+                              : `💾 บันทึกบทที่ ${index + 1}`}
                           </button>
                         </div>
                       ) : (
                         <div>
-                          <div style={{ fontSize: 17, fontWeight: 700, color: "#1e293b", marginBottom: 14, lineHeight: 1.4 }}>{activeTitle}</div>
-                          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                          <div
+                            style={{
+                              fontSize: 17,
+                              fontWeight: 700,
+                              color: "#1e293b",
+                              marginBottom: 14,
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            {activeTitle}
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 12,
+                              flexWrap: "wrap",
+                            }}
+                          >
                             {renderBigLink({
-                              url: activeLink, canAccess, color: "#2563eb", icon: "▶",
-                              label: "เข้าเรียนบทนี้", hint: "กดที่นี่เพื่อเปิดห้องเรียน / วิดีโอ",
-                              emptyLabel: "ยังไม่มีลิงก์เรียน", emptyHint: "คุณครูยังไม่ได้เพิ่มลิงก์ของบทนี้",
-                              emptyTitle: "ไม่พบลิงก์", emptyText: "บทนี้ยังไม่มีลิงก์เข้าเรียน"
+                              url: activeLink,
+                              canAccess,
+                              color: "#2563eb",
+                              icon: "▶",
+                              label: "เข้าเรียนบทนี้",
+                              hint: "กดที่นี่เพื่อเปิดห้องเรียน / วิดีโอ",
+                              emptyLabel: "ยังไม่มีลิงก์เรียน",
+                              emptyHint: "คุณครูยังไม่ได้เพิ่มลิงก์ของบทนี้",
+                              emptyTitle: "ไม่พบลิงก์",
+                              emptyText: "บทนี้ยังไม่มีลิงก์เข้าเรียน",
                             })}
                             {renderBigLink({
-                              url: activeQuiz, canAccess, color: "#16a34a", icon: "📝",
-                              label: "ทำแบบทดสอบท้ายบท", hint: "กดที่นี่เพื่อเปิดแบบทดสอบ",
-                              emptyLabel: "ยังไม่มีแบบทดสอบ", emptyHint: "คุณครูยังไม่ได้เพิ่มแบบทดสอบของบทนี้",
-                              emptyTitle: "ไม่พบข้อสอบ", emptyText: "บทนี้ยังไม่มีลิงก์แบบทดสอบท้ายบท"
+                              url: activeQuiz,
+                              canAccess,
+                              color: "#16a34a",
+                              icon: "📝",
+                              label: "ทำแบบทดสอบท้ายบท",
+                              hint: "กดที่นี่เพื่อเปิดแบบทดสอบ",
+                              emptyLabel: "ยังไม่มีแบบทดสอบ",
+                              emptyHint:
+                                "คุณครูยังไม่ได้เพิ่มแบบทดสอบของบทนี้",
+                              emptyTitle: "ไม่พบข้อสอบ",
+                              emptyText:
+                                "บทนี้ยังไม่มีลิงก์แบบทดสอบท้ายบท",
                             })}
                           </div>
                         </div>
@@ -653,48 +1291,174 @@ export default function CourseDetail() {
             </section>
 
             {isEditing && isTeacherOfThisCourse && (
-              <div style={{ position: "sticky", bottom: 16, zIndex: 20, marginTop: 20, background: "#fff", border: "2px solid #22c55e", borderRadius: 16, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", boxShadow: "0 8px 24px rgba(0,0,0,0.14)" }}>
-                <span style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}>✏️ กำลังแก้ไขรายวิชา</span>
+              <div
+                style={{
+                  position: "sticky",
+                  bottom: 16,
+                  zIndex: 20,
+                  marginTop: 20,
+                  background: "#fff",
+                  border: "2px solid #22c55e",
+                  borderRadius: 16,
+                  padding: "12px 16px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 12,
+                  flexWrap: "wrap",
+                  boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
+                }}
+              >
+                <span
+                  style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}
+                >
+                  ✏️ กำลังแก้ไขรายวิชา
+                </span>
                 <div style={{ display: "flex", gap: 10 }}>
-                  <button onClick={handleSaveChanges} style={{ background: "#16a34a", color: "#fff", border: "none", padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>💾 บันทึกทั้งหมด</button>
-                  <button onClick={handleCancelEdit} style={{ background: "#64748b", color: "#fff", border: "none", padding: "10px 16px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>ยกเลิก</button>
+                  <button
+                    onClick={handleSaveChanges}
+                    style={{
+                      background: "#16a34a",
+                      color: "#fff",
+                      border: "none",
+                      padding: "10px 18px",
+                      borderRadius: 10,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    💾 บันทึกทั้งหมด
+                  </button>
+                  <button
+                    onClick={handleCancelEdit}
+                    style={{
+                      background: "#64748b",
+                      color: "#fff",
+                      border: "none",
+                      padding: "10px 16px",
+                      borderRadius: 10,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ยกเลิก
+                  </button>
                 </div>
               </div>
             )}
           </main>
 
-          {/* Sidebar ข้อมูลผู้สอน ดึงรูปจากตาราง teachers อัตโนมัติและคลิกดูรูปใหญ่ได้ */}
-          {/* Sidebar ข้อมูลผู้สอน จัดรูปและข้อความให้อยู่กึ่งกลางพอดี */}
-          <aside style={{ width: isMobile ? "100%" : "350px", position: "sticky", top: 100, flexShrink: 0 }}>
-            <div style={{ background: "#fff", borderRadius: 24, border: "1px solid #e2e8f0", padding: "30px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", width: "100%" }}>
-              <img 
-                src={teacherAvatar || course.image || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300"} 
-                loading="lazy"
-                decoding="async"
-                onClick={() => {
-                  const imgUrl = teacherAvatar || course.image || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300";
-                  Swal.fire({
-                    imageUrl: imgUrl,
-                    imageAlt: 'Teacher Profile',
-                    showCloseButton: true,
-                    showConfirmButton: false,
-                    background: '#fff'
-                  });
+          <aside
+            style={{
+              width: isMobile ? "100%" : "350px",
+              position: "sticky",
+              top: 100,
+              flexShrink: 0,
+            }}
+          >
+            <div
+              style={{
+                background: "#fff",
+                borderRadius: 24,
+                border: "1px solid #e2e8f0",
+                padding: "30px",
+                textAlign: "center",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                width: "100%",
+              }}
+            >
+              {sidebarTeachers.map((t) => {
+                const hasPhoto = !!t.avatarUrl;
+                const many = sidebarTeachers.length > 1;
+                return (
+                  <div
+                    key={t.username || "course-teacher"}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      marginBottom: many ? 16 : 0,
+                    }}
+                  >
+                    <img
+                      src={t.avatarUrl || DEFAULT_AVATAR}
+                      loading="lazy"
+                      decoding="async"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = DEFAULT_AVATAR;
+                      }}
+                      onClick={() => {
+                        if (!hasPhoto) return;
+                        Swal.fire({
+                          imageUrl: t.avatarUrl,
+                          imageAlt: "Teacher Profile",
+                          showCloseButton: true,
+                          showConfirmButton: false,
+                          background: "#fff",
+                        });
+                      }}
+                      style={{
+                        width: many ? 96 : 120,
+                        height: many ? 124 : 155,
+                        borderRadius: 12,
+                        objectFit: "cover",
+                        marginBottom: 12,
+                        cursor: hasPhoto ? "pointer" : "default",
+                        border: "1px solid #e2e8f0",
+                        boxShadow: "0 10px 20px rgba(0,0,0,0.05)",
+                        display: "block",
+                      }}
+                      title={hasPhoto ? "คลิกเพื่อดูรูปขนาดใหญ่" : undefined}
+                      alt={t.name}
+                    />
+                    <h3
+                      style={{
+                        fontSize: 17,
+                        fontWeight: 700,
+                        color: "#1e293b",
+                        margin: "0 0 4px",
+                      }}
+                    >
+                      {t.name}
+                    </h3>
+                  </div>
+                );
+              })}
+              <p
+                style={{
+                  color: courseColor,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  marginBottom: 16,
                 }}
-                style={{ width: 120, height: 155, borderRadius: 12, objectFit: "cover", marginBottom: 16, cursor: "pointer", border: "1px solid #e2e8f0", boxShadow: "0 10px 20px rgba(0,0,0,0.05)", display: "block" }} 
-                title="คลิกเพื่อดูรูปขนาดใหญ่"
-                alt="Teacher" 
-              />
-              <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>{course.teacher}</h3>
-              <p style={{ color: courseColor, fontSize: 13, fontWeight: 600, marginBottom: 16 }}>อาจารย์ประจำวิชา</p>
-              
-              <button onClick={handleContactTeacher} style={{ width: "100%", padding: "14px", borderRadius: 14, background: teacherContactLink ? courseColor : "#cbd5e1", color: "#fff", border: "none", fontWeight: 700, cursor: teacherContactLink ? "pointer" : "not-allowed" }}>
-                {teacherContactLink ? `📞 ${teacherContactTitle}` : "🚫 ยังไม่มีช่องทางติดต่อ"}
+              >
+                อาจารย์ประจำวิชา
+              </p>
+
+              <button
+                onClick={handleContactTeacher}
+                style={{
+                  width: "100%",
+                  padding: "14px",
+                  borderRadius: 14,
+                  background: teacherContactLink ? courseColor : "#cbd5e1",
+                  color: "#fff",
+                  border: "none",
+                  fontWeight: 700,
+                  cursor: teacherContactLink ? "pointer" : "not-allowed",
+                }}
+              >
+                {teacherContactLink
+                  ? `📞 ${teacherContactTitle}`
+                  : "🚫 ยังไม่มีช่องทางติดต่อ"}
               </button>
             </div>
           </aside>
         </div>
       </div>
     </div>
-  ); 
+  );
 }
