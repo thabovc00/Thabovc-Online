@@ -11,7 +11,7 @@ import Login from "./components/Login";
 import Register from "./components/Register"; 
 import RegisterTeacher from "./components/RegisterTeacher"; // เพิ่มการนำเข้า RegisterTeacher
 import ProfilePage from "./ProfilePage";
-import TeacherProfilePage from "./TeacherProfilePagit add .ge"; // เพิ่มการนำเข้า TeacherProfilePage
+import TeacherProfilePage from "./TeacherProfilePage";
 import ScheduleTable from "./ScheduleTable"; // เพิ่มการนำเข้า ScheduleTable
 import DepartmentPage from "./DepartmentPage"; // เพิ่มการนำเข้า DepartmentPage
 import RegistrationFormPage from "./RegistrationFormPage.jsx";
