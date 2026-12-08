@@ -1,0 +1,480 @@
+/* eslint-disable react-hooks/set-state-in-effect */
+/* eslint-disable react-hooks/purity */
+// src/TeacherAttendancePage.jsx  (route: /attendance)
+// หน้าเช็คชื่อของครู: เลือกวิชา + ห้อง → เปิดรอบ "ครั้งที่ N" → ดูสมุดเช็คชื่อ 18 ครั้ง และแก้สถานะรายคน
+// ข้อมูลทั้งหมดผ่านฟังก์ชัน Supabase (attendance_functions.sql) ไม่แสดงเลขบัตรประชาชน
+
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import Swal from "sweetalert2";
+import Navbar from "./components/Navbar";
+import { supabase } from "./supabaseClient";
+
+const MAX_ROUNDS = 18;
+
+const STATUS = {
+  present: { label: "มา", color: "#15803d", bg: "#dcfce7" },
+  late: { label: "สาย", color: "#b45309", bg: "#fef3c7" },
+  absent: { label: "ขาด", color: "#b91c1c", bg: "#fee2e2" },
+  leave: { label: "ลา", color: "#1d4ed8", bg: "#dbeafe" },
+};
+
+const MAJOR_TH = {
+  automotive: "ช่างยนต์",
+  electrical: "ช่างไฟฟ้า",
+  electronics: "ช่างอิเล็กทรอนิกส์",
+  "digital-business": "เทคโนโลยีธุรกิจดิจิทัล",
+  "hospital-business": "ธุรกิจสถานพยาบาล",
+  tourism: "การท่องเที่ยว",
+  hotel: "การโรงแรม",
+  marketing: "การตลาด",
+  accounting: "การบัญชี",
+  "food-nutrition": "อาหารและโภชนาการ",
+  architecture: "สถาปัตยกรรม",
+};
+
+// level "ปวช.1" + room "1/2" → "ปวช.1/2"
+const roomLabel = (level, room) => `${String(level).split(".")[0]}.${room}`;
+const fullName = (s) => `${s.prefix || ""}${s.first_name} ${s.last_name || ""}`.trim();
+
+const friendly = (err) => {
+  const msg = err?.message || "";
+  if (err?.code === "PGRST202") return "ยังไม่ได้ติดตั้งฟังก์ชันเช็คชื่อใน Supabase (ให้รันไฟล์ attendance_functions.sql)";
+  if (msg.includes("not_course_teacher")) return "คุณไม่ได้เป็นผู้สอนวิชานี้";
+  if (msg.includes("room_not_found")) return "ไม่พบห้องเรียนนี้";
+  if (msg.includes("invalid_round_no")) return `ครั้งที่ต้องอยู่ระหว่าง 1–${MAX_ROUNDS}`;
+  return msg || "เกิดข้อผิดพลาด";
+};
+
+function Countdown({ closesAt, offsetMs }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const left = Math.max(0, Math.floor((new Date(closesAt).getTime() - (Date.now() + offsetMs)) / 1000));
+  const mm = String(Math.floor(left / 60)).padStart(2, "0");
+  const ss = String(left % 60).padStart(2, "0");
+  return <b style={{ fontVariantNumeric: "tabular-nums" }}>{mm}:{ss}</b>;
+}
+
+const card = { background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0" };
+const label = { fontSize: 12, fontWeight: 600, color: "#64748b", marginBottom: 4, display: "block" };
+const field = {
+  width: "100%", padding: "9px 10px", borderRadius: 10, border: "1px solid #cbd5e1",
+  fontSize: 14, background: "#fff", color: "#1e293b", boxSizing: "border-box",
+};
+
+export default function TeacherAttendancePage() {
+  const navigate = useNavigate();
+  const username = (localStorage.getItem("userName") || "").trim();
+  const isTeacher =
+    localStorage.getItem("isLoggedIn") === "true" && localStorage.getItem("userRole") === "teacher";
+
+  const [courses, setCourses] = useState([]);
+  const [rooms, setRooms] = useState([]);
+  const [courseId, setCourseId] = useState("");
+  const [roomKey, setRoomKey] = useState(""); // "ปวช.1|1/2"
+  const [sheet, setSheet] = useState(null);
+  const [offsetMs, setOffsetMs] = useState(0);
+  const [loadingInit, setLoadingInit] = useState(true);
+  const [loadingSheet, setLoadingSheet] = useState(false);
+  const [error, setError] = useState("");
+  const [roundNo, setRoundNo] = useState(1);
+  const [openMinutes, setOpenMinutes] = useState(20);
+  const [lateMinutes, setLateMinutes] = useState(10);
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState(null); // { student, roundNo }
+
+  const [level, room] = roomKey.split("|");
+
+  // ── โหลดรายวิชาที่ครูสอน + รายการห้อง ──
+  useEffect(() => {
+    if (!isTeacher || !username) {
+      navigate("/");
+      return;
+    }
+    let alive = true;
+    (async () => {
+      try {
+        const [teach, roomRes] = await Promise.all([
+          supabase.from("course_teachers").select("course_id").eq("username", username),
+          supabase.rpc("teacher_list_rooms", { p_teacher: username }),
+        ]);
+        if (teach.error) throw teach.error;
+        if (roomRes.error) throw roomRes.error;
+
+        const ids = (teach.data || []).map((x) => x.course_id);
+        let list = [];
+        if (ids.length) {
+          const { data, error: cErr } = await supabase
+            .from("courses")
+            .select("id, subject, subject_code, color")
+            .in("id", ids);
+          if (cErr) throw cErr;
+          list = data || [];
+        }
+        if (!alive) return;
+        setCourses(list);
+        setRooms(roomRes.data || []);
+        if (list[0]) setCourseId(String(list[0].id));
+        if (roomRes.data?.[0]) setRoomKey(`${roomRes.data[0].level}|${roomRes.data[0].room}`);
+      } catch (err) {
+        if (alive) setError(friendly(err));
+      } finally {
+        if (alive) setLoadingInit(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [isTeacher, username, navigate]);
+
+  // ── โหลดสมุดเช็คชื่อ ──
+  const loadSheet = useCallback(
+    async (silent = false) => {
+      if (!courseId || !level || !room) return;
+      if (!silent) setLoadingSheet(true);
+      const { data, error: err } = await supabase.rpc("teacher_get_sheet", {
+        p_teacher: username, p_course_id: courseId, p_level: level, p_room: room,
+      });
+      if (err) {
+        if (!silent) setError(friendly(err));
+      } else {
+        setError("");
+        setSheet(data);
+        setOffsetMs(new Date(data.now).getTime() - Date.now());
+        if (!silent) {
+          const maxNo = Math.max(0, ...data.rounds.map((r) => r.round_no));
+          setRoundNo(Math.min(MAX_ROUNDS, maxNo + 1));
+        }
+      }
+      if (!silent) setLoadingSheet(false);
+    },
+    [courseId, level, room, username]
+  );
+
+  useEffect(() => {
+    setSheet(null);
+    loadSheet();
+  }, [loadSheet]);
+
+  const nowMs = Date.now() + offsetMs;
+  const rounds = sheet?.rounds || [];
+  const students = sheet?.students || [];
+  const roundByNo = Object.fromEntries(rounds.map((r) => [r.round_no, r]));
+  const active = rounds.find(
+    (r) => new Date(r.opens_at).getTime() <= nowMs && new Date(r.closes_at).getTime() > nowMs
+  );
+  const closedRounds = rounds.filter((r) => new Date(r.closes_at).getTime() <= nowMs);
+  const hasActive = !!active;
+
+  // ระหว่างมีรอบเปิดอยู่ รีเฟรชทุก 8 วินาที (เฉพาะตอนเปิดแท็บอยู่) เพื่อเห็นคนเช็คเข้ามาสด ๆ
+  useEffect(() => {
+    if (!hasActive) return;
+    const id = setInterval(() => {
+      if (!document.hidden) loadSheet(true);
+    }, 8000);
+    return () => clearInterval(id);
+  }, [hasActive, loadSheet]);
+
+  // ── การกระทำของครู ──
+  const openRound = async () => {
+    if (roundByNo[roundNo]) {
+      const r = await Swal.fire({
+        icon: "question", title: `เปิดครั้งที่ ${roundNo} ใหม่?`,
+        text: "ครั้งนี้เคยเปิดแล้ว ข้อมูลที่เช็คไว้จะไม่หาย",
+        showCancelButton: true, confirmButtonText: "เปิดใหม่", cancelButtonText: "ยกเลิก",
+      });
+      if (!r.isConfirmed) return;
+    }
+    setBusy(true);
+    const { error: err } = await supabase.rpc("teacher_open_round", {
+      p_teacher: username, p_course_id: courseId, p_level: level, p_room: room,
+      p_round_no: roundNo, p_open_minutes: openMinutes, p_late_minutes: lateMinutes,
+    });
+    setBusy(false);
+    if (err) {
+      Swal.fire({ icon: "error", title: "เปิดเช็คชื่อไม่สำเร็จ", text: friendly(err) });
+      return;
+    }
+    loadSheet(true);
+  };
+
+  const closeRound = async (r) => {
+    setBusy(true);
+    const { error: err } = await supabase.rpc("teacher_close_round", { p_teacher: username, p_round_id: r.id });
+    setBusy(false);
+    if (err) {
+      Swal.fire({ icon: "error", title: "ปิดรอบไม่สำเร็จ", text: friendly(err) });
+      return;
+    }
+    loadSheet(true);
+  };
+
+  const setStatus = async (student, no, status) => {
+    setMenu(null);
+    try {
+      let roundId = roundByNo[no]?.id;
+      if (!roundId && !status) return; // ล้างค่าในครั้งที่ยังไม่เคยเปิด ไม่ต้องทำอะไร (กันสร้างรอบเปล่า)
+      if (!roundId) {
+        const { data, error: eErr } = await supabase.rpc("teacher_ensure_round", {
+          p_teacher: username, p_course_id: courseId, p_level: level, p_room: room, p_round_no: no,
+        });
+        if (eErr) throw eErr;
+        roundId = data;
+      }
+      const { error: sErr } = await supabase.rpc("teacher_set_status", {
+        p_teacher: username, p_round_id: roundId, p_roster_id: student.roster_id, p_status: status,
+      });
+      if (sErr) throw sErr;
+      loadSheet(true);
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "บันทึกไม่สำเร็จ", text: friendly(err) });
+    }
+  };
+
+  // ── ค่าที่แสดงในตาราง ──
+  const cellState = (s, no) => {
+    const st = s.records?.[no];
+    if (st) return st;
+    const r = roundByNo[no];
+    if (!r) return null;
+    return new Date(r.closes_at).getTime() <= nowMs ? "absent" : "pending";
+  };
+
+  // เปอร์เซ็นต์เวลาเรียน = (มา+สาย) ÷ (จำนวนครั้งที่ปิดแล้ว − จำนวนครั้งที่ลา)
+  const percent = (s) => {
+    let attended = 0;
+    let leave = 0;
+    closedRounds.forEach((r) => {
+      const st = s.records?.[r.round_no];
+      if (st === "present" || st === "late") attended += 1;
+      else if (st === "leave") leave += 1;
+    });
+    const denom = closedRounds.length - leave;
+    return denom > 0 ? Math.round((attended * 100) / denom) : null;
+  };
+
+  const exportCsv = () => {
+    const course = courses.find((c) => String(c.id) === courseId);
+    const head = ["ลำดับ", "รหัสนักเรียน", "ชื่อ-นามสกุล", ...Array.from({ length: MAX_ROUNDS }, (_, i) => `ครั้งที่ ${i + 1}`), "เวลาเรียน(%)"];
+    const lines = students.map((s, i) => {
+      const cells = Array.from({ length: MAX_ROUNDS }, (_, k) => {
+        const st = cellState(s, k + 1);
+        return st && STATUS[st] ? STATUS[st].label : "";
+      });
+      const p = percent(s);
+      return [i + 1, s.student_code || "", fullName(s), ...cells, p == null ? "" : p];
+    });
+    const csv = [head, ...lines]
+      .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\r\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `เช็คชื่อ_${course?.subject_code || courseId}_${roomLabel(level, room)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const clampNum = (v, min, max) => Math.max(min, Math.min(max, parseInt(v, 10) || min));
+  const checkedNow = active ? students.filter((s) => s.records?.[active.round_no]).length : 0;
+  const roomInfo = rooms.find((r) => r.level === level && r.room === room);
+
+  return (
+    <>
+      <Navbar />
+      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 16px 60px" }}>
+        <button
+          onClick={() => navigate("/teacher-profile")}
+          style={{ border: "1px solid #cbd5e1", background: "#fff", color: "#475569", borderRadius: 10, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", marginBottom: 14 }}
+        >
+          ← กลับหน้าครู
+        </button>
+        <h1 style={{ fontSize: 22, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>📋 เช็คชื่อนักเรียน</h1>
+        <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 18px" }}>
+          เลือกวิชาและห้อง แล้วกด "เปิดเช็คชื่อ" นักเรียนจะเห็นปุ่มยืนยันเข้าเรียนในหน้าวิชาของตัวเอง
+        </p>
+
+        {loadingInit ? (
+          <p style={{ ...card, padding: 30, textAlign: "center", color: "#64748b" }}>กำลังโหลด...</p>
+        ) : courses.length === 0 && !error ? (
+          <div style={{ ...card, padding: 30, textAlign: "center", color: "#64748b" }}>
+            คุณยังไม่ได้ลงชื่อสอนวิชาใด ๆ — ไปที่หน้าครูเพื่อลงชื่อสอนวิชาก่อน
+          </div>
+        ) : (
+          <>
+            {/* เลือกวิชา / ห้อง */}
+            <div style={{ ...card, padding: 16, marginBottom: 14, display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              <div>
+                <span style={label}>วิชา</span>
+                <select style={field} value={courseId} onChange={(e) => setCourseId(e.target.value)}>
+                  {courses.map((c) => (
+                    <option key={c.id} value={String(c.id)}>{(c.subject_code || c.id) + " · " + c.subject}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <span style={label}>ห้องเรียน</span>
+                <select style={field} value={roomKey} onChange={(e) => setRoomKey(e.target.value)}>
+                  {rooms.map((r) => (
+                    <option key={`${r.level}|${r.room}`} value={`${r.level}|${r.room}`}>
+                      {roomLabel(r.level, r.room)} · {MAJOR_TH[r.major] || r.major || "-"} ({r.student_count} คน)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {error && (
+              <p style={{ background: "#fef2f2", color: "#b91c1c", border: "1px solid #fecaca", padding: "10px 14px", borderRadius: 10, fontSize: 13 }}>{error}</p>
+            )}
+
+            {/* เปิดรอบ */}
+            <div style={{ ...card, padding: 16, marginBottom: 14 }}>
+              {active ? (
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14, justifyContent: "space-between" }}>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: "#15803d" }}>
+                      🟢 กำลังเปิดเช็คชื่อ ครั้งที่ {active.round_no} — ปิดใน <Countdown closesAt={active.closes_at} offsetMs={offsetMs} />
+                    </div>
+                    <div style={{ fontSize: 13, color: "#475569", marginTop: 4 }}>
+                      เช็คแล้ว <b>{checkedNow}</b> / {students.length} คน (อัปเดตอัตโนมัติ)
+                    </div>
+                  </div>
+                  <button
+                    disabled={busy}
+                    onClick={() => closeRound(active)}
+                    style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: "#ef4444", color: "#fff", fontWeight: 700, fontSize: 13, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}
+                  >
+                    ปิดรอบนี้
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", alignItems: "end" }}>
+                  <div>
+                    <span style={label}>ครั้งที่ (1–{MAX_ROUNDS})</span>
+                    <select style={field} value={roundNo} onChange={(e) => setRoundNo(Number(e.target.value))}>
+                      {Array.from({ length: MAX_ROUNDS }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>ครั้งที่ {n}{roundByNo[n] ? " (เคยเปิดแล้ว)" : ""}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <span style={label}>เปิดให้เช็คนาน (นาที)</span>
+                    <input style={field} type="number" min={1} max={240} value={openMinutes} onChange={(e) => setOpenMinutes(clampNum(e.target.value, 1, 240))} />
+                  </div>
+                  <div>
+                    <span style={label}>หลังกี่นาทีนับเป็นสาย</span>
+                    <input style={field} type="number" min={0} max={240} value={lateMinutes} onChange={(e) => setLateMinutes(clampNum(e.target.value, 0, 240))} />
+                  </div>
+                  <button
+                    disabled={busy || !sheet}
+                    onClick={openRound}
+                    style={{ padding: "10px 16px", borderRadius: 10, border: "none", background: "#2563eb", color: "#fff", fontWeight: 700, fontSize: 14, cursor: busy || !sheet ? "not-allowed" : "pointer", opacity: busy || !sheet ? 0.6 : 1 }}
+                  >
+                    ▶ เปิดเช็คชื่อ ครั้งที่ {roundNo}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* สมุดเช็คชื่อ */}
+            <div style={{ ...card, overflow: "hidden" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", padding: "12px 16px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                <span style={{ fontSize: 14, fontWeight: 700, color: "#1e293b" }}>
+                  {roomLabel(level || "", room || "")} · {roomInfo ? MAJOR_TH[roomInfo.major] || roomInfo.major : ""} ({students.length} คน)
+                </span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  {Object.entries(STATUS).map(([k, v]) => (
+                    <span key={k} style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: v.bg, color: v.color }}>{v.label}</span>
+                  ))}
+                  <button onClick={exportCsv} disabled={!students.length} style={{ border: "1px solid #cbd5e1", background: "#fff", color: "#475569", borderRadius: 8, padding: "5px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                    ⬇ ส่งออก CSV
+                  </button>
+                </div>
+              </div>
+
+              {loadingSheet && !sheet ? (
+                <p style={{ textAlign: "center", padding: 30, color: "#64748b", margin: 0 }}>กำลังโหลดสมุดเช็คชื่อ...</p>
+              ) : (
+                <div style={{ overflowX: "auto", maxHeight: "65vh" }}>
+                  <table style={{ borderCollapse: "separate", borderSpacing: 0, minWidth: "100%" }}>
+                    <thead>
+                      <tr>
+                        <th style={{ position: "sticky", left: 0, top: 0, zIndex: 3, background: "#f8fafc", padding: "8px 12px", textAlign: "left", fontSize: 12, color: "#64748b", borderBottom: "1px solid #e2e8f0", minWidth: 200 }}>ชื่อ-นามสกุล</th>
+                        {Array.from({ length: MAX_ROUNDS }, (_, i) => i + 1).map((n) => {
+                          const isActive = active && active.round_no === n;
+                          return (
+                            <th key={n} style={{ position: "sticky", top: 0, zIndex: 2, background: isActive ? "#dcfce7" : "#f8fafc", padding: "8px 0", minWidth: 42, textAlign: "center", fontSize: 12, color: isActive ? "#15803d" : "#64748b", borderBottom: "1px solid #e2e8f0" }}>{n}</th>
+                          );
+                        })}
+                        <th style={{ position: "sticky", top: 0, zIndex: 2, background: "#f8fafc", padding: "8px 10px", fontSize: 12, color: "#64748b", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>เวลาเรียน</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {students.map((s, idx) => {
+                        const p = percent(s);
+                        return (
+                          <tr key={s.roster_id}>
+                            <td style={{ position: "sticky", left: 0, zIndex: 1, background: "#fff", padding: "8px 12px", fontSize: 13, color: "#1e293b", borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
+                              <span style={{ color: "#94a3b8", marginRight: 8 }}>{idx + 1}</span>{fullName(s)}
+                            </td>
+                            {Array.from({ length: MAX_ROUNDS }, (_, i) => i + 1).map((n) => {
+                              const st = cellState(s, n);
+                              const meta = STATUS[st];
+                              return (
+                                <td key={n} style={{ padding: 3, textAlign: "center", borderBottom: "1px solid #f1f5f9" }}>
+                                  <button
+                                    onClick={() => setMenu({ student: s, roundNo: n })}
+                                    title={`ครั้งที่ ${n}`}
+                                    style={{ width: 36, height: 30, borderRadius: 8, border: meta ? "none" : "1px dashed #e2e8f0", background: meta ? meta.bg : "transparent", color: meta ? meta.color : "#cbd5e1", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                                  >
+                                    {meta ? meta.label : st === "pending" ? "…" : "·"}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                            <td style={{ padding: "0 10px", textAlign: "center", fontSize: 13, fontWeight: 700, borderBottom: "1px solid #f1f5f9", color: p == null ? "#cbd5e1" : p < 80 ? "#b91c1c" : "#15803d" }}>
+                              {p == null ? "-" : `${p}%`}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <p style={{ fontSize: 12, color: "#94a3b8", marginTop: 10, lineHeight: 1.7 }}>
+              แตะที่ช่องเพื่อแก้สถานะ · บันทึกย้อนหลังในครั้งที่ยังไม่เคยเปิดได้ (คนอื่นในครั้งนั้นจะนับเป็น "ขาด" อัตโนมัติ) · ครั้งที่ปิดแล้วและไม่มีการเช็ค นับเป็น "ขาด" ·
+              เวลาเรียน = (มา+สาย) ÷ (จำนวนครั้งที่ปิดแล้ว − ครั้งที่ลา) · ต่ำกว่า 80% แสดงเป็นสีแดง
+            </p>
+          </>
+        )}
+      </div>
+
+      {/* เมนูเลือกสถานะ */}
+      {menu && (
+        <div onClick={() => setMenu(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.45)", zIndex: 1000, display: "flex", alignItems: "flex-end", justifyContent: "center", padding: 12 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 420 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "#1e293b", marginBottom: 2 }}>{fullName(menu.student)}</div>
+            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>เช็คชื่อ ครั้งที่ {menu.roundNo}</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 10 }}>
+              {Object.entries(STATUS).map(([k, v]) => (
+                <button key={k} onClick={() => setStatus(menu.student, menu.roundNo, k)} style={{ padding: "12px 0", borderRadius: 12, border: "none", background: v.bg, color: v.color, fontWeight: 700, fontSize: 15, cursor: "pointer" }}>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => setStatus(menu.student, menu.roundNo, null)} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>ล้างค่า</button>
+              <button onClick={() => setMenu(null)} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: "#f1f5f9", color: "#475569", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>ยกเลิก</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

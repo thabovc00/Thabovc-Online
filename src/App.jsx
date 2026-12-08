@@ -16,6 +16,8 @@ import ScheduleTable from "./ScheduleTable"; // เพิ่มการนำ�
 import DepartmentPage from "./DepartmentPage"; // เพิ่มการนำเข้า DepartmentPage
 import RegistrationFormPage from "./RegistrationFormPage.jsx";
 import LoginHistoryPage from "./LoginHistoryPage"; // หน้าประวัติการใช้งาน
+import TeacherAttendancePage from "./TeacherAttendancePage"; // เช็คชื่อ (ครู)
+import StudentCheckInPage from "./StudentCheckInPage"; // เช็คชื่อ (นักเรียน)
 import { ActivityTracker } from "./activityLog"; // บันทึกการเปิดหน้า (ใช้คำนวณ "ใช้งานล่าสุด")
 
 function App() {
@@ -45,6 +47,8 @@ function App() {
         {/* หน้าข้อมูลส่วนตัว */}
         <Route path="/profile" element={<ProfilePage />} /> 
         <Route path="/login-history" element={<LoginHistoryPage />} />
+        <Route path="/attendance" element={<TeacherAttendancePage />} />
+        <Route path="/check-in/:courseId" element={<StudentCheckInPage />} />
         
         
       </Routes>

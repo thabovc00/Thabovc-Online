@@ -349,6 +349,10 @@ const handleViewSchedule = async () => {
             </span>
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10, paddingLeft: 12 }}>
+            <button onClick={() => navigate(`/check-in/${course.id}`)} style={{
+              padding: "6px 14px", borderRadius: 8, border: "none",
+              background: "#16a34a", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer"
+            }}>✅ เช็คชื่อ</button>
             <button onClick={() => navigate(`/course/${course.id}`)} style={{
               padding: "6px 14px", borderRadius: 8, border: "1px solid #bfdbfe",
               background: "#eff6ff", color: "#2563eb", fontSize: 12, fontWeight: 600, cursor: "pointer"
@@ -372,7 +376,7 @@ const handleViewSchedule = async () => {
     const selected = selectedCourses.includes(course.id);
     return (
       <div key={course.id} style={{
-        display: "grid", gridTemplateColumns: "32px minmax(0,2fr) 110px minmax(0,1.4fr) 160px",
+        display: "grid", gridTemplateColumns: "32px minmax(0,2fr) 110px minmax(0,1.4fr) 250px",
         gap: 12, alignItems: "center", padding: "14px 16px",
         background: selected ? "#fef2f2" : idx % 2 === 0 ? "#fff" : "#fafafa",
         borderBottom: "1px solid #f1f5f9", transition: "background 0.15s"
@@ -392,6 +396,10 @@ const handleViewSchedule = async () => {
           {course.teacher}
         </span>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button onClick={() => navigate(`/check-in/${course.id}`)} style={{
+            padding: "5px 12px", borderRadius: 8, border: "none",
+            background: "#16a34a", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap"
+          }}>✅ เช็คชื่อ</button>
           <button onClick={() => navigate(`/course/${course.id}`)} style={{
             padding: "5px 12px", borderRadius: 8, border: "1px solid #bfdbfe",
             background: "#eff6ff", color: "#2563eb", fontSize: 12, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap"
@@ -624,7 +632,7 @@ const handleViewSchedule = async () => {
                       <span style={{ flex: 1 }} />
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", width: 110 }}>รหัสวิชา</span>
                       <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", width: 160 }}>ผู้สอน</span>
-                      <span style={{ width: 160 }} />
+                      <span style={{ width: 250 }} />
                     </>
                   )}
                 </div>

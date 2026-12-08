@@ -113,6 +113,7 @@ export default function RegistrationFormPage() {
     const name = localStorage.getItem("userName") || localStorage.getItem("username") || "";
     const major = localStorage.getItem("userMajor") || "";
     const level = localStorage.getItem("userLevel") || "";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setS((p) => ({ ...p, sname: name, cls: `${level} ${major}`.trim() }));
   }, []);
 

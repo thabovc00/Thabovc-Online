@@ -1009,6 +1009,29 @@ image_position: readImagePosition(),
           </button>
 
           <button
+            onClick={() => navigate("/attendance")}
+            style={{
+              width: "100%",
+              padding: "10px 14px",
+              background: "#2563eb",
+              color: "#fff",
+              border: "none",
+              borderRadius: "12px",
+              fontSize: "13px",
+              fontWeight: "700",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "8px",
+              marginBottom: "10px",
+              transition: "all 0.2s",
+            }}
+          >
+            📋 เช็คชื่อนักเรียน
+          </button>
+
+          <button
             onClick={() => window.open("/login-history", "_blank")}
             style={{
               width: "100%",
