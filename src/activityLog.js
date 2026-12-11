@@ -1,11 +1,14 @@
 // src/activityLog.js
-import { useEffect, useRef } from "react";
-import { useLocation } from "react-router-dom";
+// เก็บประวัติการใช้งานเฉพาะ "เข้าสู่ระบบ" และ "ออกจากระบบ" เท่านั้น
+// เพื่อลดจำนวนแถวในตาราง activity_logs
 import { supabase } from "./supabaseClient";
 
 const SESSION_KEY = "activitySessionId";
 const DEDUPE_MS = 2000;
 const recent = new Map();
+
+// action ที่อนุญาตให้บันทึก (ชื่ออื่นจะถูกข้ามทั้งหมด)
+const ALLOWED_ACTIONS = new Set(["login_success", "logout"]);
 
 function getSessionId() {
   try {
@@ -37,6 +40,7 @@ function currentUser() {
 }
 
 export function logActivity(action, { target = null, meta = {}, user = null } = {}) {
+  if (!ALLOWED_ACTIONS.has(action)) return; // บันทึกเฉพาะ login_success / logout
   try {
     const key = `${action}|${target ?? ""}`;
     const now = Date.now();
@@ -63,51 +67,4 @@ export function logActivity(action, { target = null, meta = {}, user = null } = 
   } catch {
     /* ไม่ให้การบันทึกประวัติกระทบการใช้งานหลัก */
   }
-}
-
-/**
- * บันทึกเวลาตอนเข้าหน้า และบันทึกเวลาที่อยู่บนหน้านั้นตอนออกจากหน้า/เปลี่ยนหน้า/ซ่อนแท็บ
- * (หากไม่อยากเก็บรายหน้าเลย ให้ถอด <ActivityTracker /> ออก แล้วเรียก logActivity เฉพาะตอน login / logout)
- */
-export function usePageDurationLogger() {
-  const { pathname } = useLocation();
-  const enteredAtRef = useRef(Date.now());
-  const currentPathRef = useRef(pathname);
-
-  useEffect(() => {
-    const flushExit = (pathToFlush) => {
-      const durationSec = Math.round((Date.now() - enteredAtRef.current) / 1000);
-      if (durationSec >= 1) {
-        logActivity("page_exit", {
-          target: pathToFlush,
-          meta: { duration_sec: durationSec },
-        });
-      }
-    };
-
-    // บันทึกเวลาออกจากหน้าก่อนหน้าเมื่อเปลี่ยน route
-    if (currentPathRef.current !== pathname) {
-      flushExit(currentPathRef.current);
-      currentPathRef.current = pathname;
-      enteredAtRef.current = Date.now();
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flushExit(currentPathRef.current);
-      } else if (document.visibilityState === "visible") {
-        enteredAtRef.current = Date.now();
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [pathname]);
-}
-
-export function ActivityTracker() {
-  usePageDurationLogger();
-  return null;
 }

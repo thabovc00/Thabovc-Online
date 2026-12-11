@@ -18,12 +18,11 @@ import RegistrationFormPage from "./RegistrationFormPage.jsx";
 import LoginHistoryPage from "./LoginHistoryPage"; // หน้าประวัติการใช้งาน
 import TeacherAttendancePage from "./TeacherAttendancePage"; // เช็คชื่อ (ครู)
 import StudentCheckInPage from "./StudentCheckInPage"; // เช็คชื่อ (นักเรียน)
-import { ActivityTracker } from "./activityLog"; // บันทึกการเปิดหน้า (ใช้คำนวณ "ใช้งานล่าสุด")
+
 
 function App() {
   return (
     <BrowserRouter>
-      <ActivityTracker />
       <Routes>
         {/* ✅ บังคับให้หน้าแรกสุด (/) เป็นหน้าคอร์สเรียนตามที่ต้องการ */}
         <Route path="/" element={<HomePage />} />
