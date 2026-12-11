@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import { getSlug } from "./departments/departmentList";
 import { getDepartmentPath, getStoredMajor } from "./data/majors";
+import { useOnlineCount } from "./onlinePresence";
 
 const COLLEGE = "วิทยาลัยเทคโนโลยีวิชาชีพท่าบ่อ";
 
@@ -53,6 +54,7 @@ const TABS = [
 
 export default function HomePage() {
   const navigate = useNavigate();
+  const onlineCount = useOnlineCount(); // จำนวนผู้ใช้ที่ออนไลน์ตอนนี้
 
   // สถานะการเข้าสู่ระบบ (Login.jsx เก็บค่าเหล่านี้ไว้ใน localStorage)
   const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
@@ -103,6 +105,14 @@ export default function HomePage() {
         <header className="hp-head">
           <div className="hp-circle hp-circle-one"></div>
           <div className="hp-circle hp-circle-two"></div>
+
+          {/* ผู้ใช้ที่กำลังออนไลน์ตอนนี้ */}
+          {onlineCount !== null && (
+            <div className="hp-online" title="จำนวนผู้ที่กำลังใช้งานเว็บอยู่ตอนนี้">
+              <span className="hp-online-dot" />
+              ออนไลน์ {Math.max(onlineCount, 1)}
+            </div>
+          )}
 
           <div className="hp-wrap hp-hero-content">
             <div className="hp-brand">
@@ -502,6 +512,42 @@ const styles = `
   .hp-secondary-btn:hover {
     background: #fff;
     transform: translateY(-2px);
+  }
+
+  /* ผู้ใช้ออนไลน์ตอนนี้ */
+  .hp-online {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 11px;
+    border-radius: 999px;
+    background: rgba(255,255,255,.85);
+    border: 1px solid rgba(255,255,255,.95);
+    box-shadow: 0 4px 14px rgba(59,130,246,.10);
+    color: #174581;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.6;
+  }
+  .hp-online-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #22c55e;
+    animation: hpOnlinePulse 2s infinite;
+  }
+  @keyframes hpOnlinePulse {
+    0%   { box-shadow: 0 0 0 0 rgba(34,197,94,.55); }
+    70%  { box-shadow: 0 0 0 7px rgba(34,197,94,0); }
+    100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); }
+  }
+  @media (max-width: 600px) {
+    .hp-online { top: 5px; right: 8px; padding: 1px 9px; font-size: 10px; gap: 5px; }
+    .hp-online-dot { width: 7px; height: 7px; }
   }
 
   /* สถิติ */
