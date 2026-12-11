@@ -6,6 +6,7 @@ import Navbar from "./components/Navbar";
 import Swal from "sweetalert2";
 import { supabase } from "./supabaseClient";
 import { openEditCourseDialog } from "./courseEditDialog";
+import OnlineNow from "./OnlineNow";
 
 const PROFILE_PATH = "/profile";
 const ITEMS_PER_PAGE = 6;
@@ -371,6 +372,9 @@ export default function CoursesPage() {
             background: "rgba(255,255,255,0.04)",
           }}
         />
+
+        {/* ผู้ใช้ที่กำลังออนไลน์ตอนนี้ */}
+        <OnlineNow variant="dark" />
 
         <div
           style={{
