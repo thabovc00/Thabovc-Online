@@ -1,18 +1,10 @@
 // src/activityLog.js
-// บันทึกประวัติการใช้งานของผู้ใช้ลงตาราง activity_logs (Supabase)
-//
-// วิธีใช้:
-//   import { logActivity } from "./activityLog";
-//   logActivity("course_enroll", { target: course.id, meta: { subject: course.subject } });
-//
-// หลักการ: บันทึกแบบ "ยิงแล้วปล่อย" ไม่ await และไม่ทำให้หน้าเว็บช้าหรือพัง ถ้าบันทึกไม่สำเร็จจะเงียบไว้
-
-import { useEffect } from "react";
-import { useLocation } from "react-router-dom"; 
+import { useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 
 const SESSION_KEY = "activitySessionId";
-const DEDUPE_MS = 2000; // กันบันทึกซ้ำ (action + target เดิม) ภายใน 2 วินาที
+const DEDUPE_MS = 2000;
 const recent = new Map();
 
 function getSessionId() {
@@ -44,14 +36,6 @@ function currentUser() {
   };
 }
 
-/**
- * บันทึกกิจกรรมหนึ่งรายการ
- * @param {string} action  ชื่อเหตุการณ์ เช่น "login_success", "course_enroll"
- * @param {object} [opts]
- * @param {string} [opts.target]    เป้าหมาย เช่น id วิชา / path หน้า
- * @param {object} [opts.meta]      รายละเอียดเพิ่มเติม (อย่าใส่รหัสผ่านหรือข้อมูลส่วนตัวที่ไม่จำเป็น)
- * @param {object} [opts.user]      ระบุผู้ใช้เอง (ใช้ตอนล็อกอิน/ล็อกเอาต์ที่ localStorage ยังไม่พร้อม)
- */
 export function logActivity(action, { target = null, meta = {}, user = null } = {}) {
   try {
     const key = `${action}|${target ?? ""}`;
@@ -60,7 +44,6 @@ export function logActivity(action, { target = null, meta = {}, user = null } = 
     recent.set(key, now);
 
     const row = {
-      // ถ้าระบุ user เอง จะใช้ค่านั้นแทนทั้งหมด (ไม่ปะปนกับข้อมูลของคนที่ล็อกอินอยู่)
       ...(user
         ? { username: null, display_name: null, role: "guest", major: null, level: null, ...user }
         : currentUser()),
@@ -68,7 +51,8 @@ export function logActivity(action, { target = null, meta = {}, user = null } = 
       target: target == null ? null : String(target).slice(0, 300),
       meta,
       session_id: getSessionId(),
-      user_agent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 250) : null,
+      // เก็บสั้นลงเพื่อลดขนาดต่อแถว
+      user_agent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 120) : null,
     };
 
     Promise.resolve(supabase.from("activity_logs").insert([row]))
@@ -81,16 +65,49 @@ export function logActivity(action, { target = null, meta = {}, user = null } = 
   }
 }
 
-/** บันทึกการเปิดหน้าทุกครั้งที่เปลี่ยนเส้นทาง */
-export function usePageViewLogger() {
+/**
+ * บันทึกเวลาตอนเข้าหน้า และบันทึกเวลาที่อยู่บนหน้านั้นตอนออกจากหน้า/เปลี่ยนหน้า/ซ่อนแท็บ
+ * (หากไม่อยากเก็บรายหน้าเลย ให้ถอด <ActivityTracker /> ออก แล้วเรียก logActivity เฉพาะตอน login / logout)
+ */
+export function usePageDurationLogger() {
   const { pathname } = useLocation();
+  const enteredAtRef = useRef(Date.now());
+  const currentPathRef = useRef(pathname);
+
   useEffect(() => {
-    logActivity("page_view", { target: pathname });
+    const flushExit = (pathToFlush) => {
+      const durationSec = Math.round((Date.now() - enteredAtRef.current) / 1000);
+      if (durationSec >= 1) {
+        logActivity("page_exit", {
+          target: pathToFlush,
+          meta: { duration_sec: durationSec },
+        });
+      }
+    };
+
+    // บันทึกเวลาออกจากหน้าก่อนหน้าเมื่อเปลี่ยน route
+    if (currentPathRef.current !== pathname) {
+      flushExit(currentPathRef.current);
+      currentPathRef.current = pathname;
+      enteredAtRef.current = Date.now();
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushExit(currentPathRef.current);
+      } else if (document.visibilityState === "visible") {
+        enteredAtRef.current = Date.now();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [pathname]);
 }
 
-/** วางไว้ใน <BrowserRouter> หนึ่งครั้ง เพื่อบันทึกการเปิดหน้าของทุกคน */
 export function ActivityTracker() {
-  usePageViewLogger();
+  usePageDurationLogger();
   return null;
 }
