@@ -47,7 +47,6 @@ const STEPS = [
 ];
 
 const TABS = [
-  { key: "all", label: "ทั้งหมด" },
   { key: "ปวช", label: "ปวช." },
   { key: "ปวส", label: "ปวส." },
 ];
@@ -64,7 +63,7 @@ export default function HomePage() {
       : getDepartmentPath(getStoredMajor(), localStorage.getItem("userLevel"));
   const myLabel = userRole === "teacher" ? "หน้าโปรไฟล์ครู" : "ห้องเรียนของฉัน";
 
-  const [tab, setTab] = useState("all");
+  const [tab, setTab] = useState("ปวช");
   const [keyword, setKeyword] = useState("");
 
   const countAll = ROOMS.length;
@@ -74,7 +73,7 @@ export default function HomePage() {
   const filtered = useMemo(() => {
     const k = keyword.trim().toLowerCase();
     return ROOMS.filter((d) => {
-      const matchTab = tab === "all" || d.level === tab;
+      const matchTab = d.level === tab;
       const matchKey =
         !k ||
         d.name.toLowerCase().includes(k) ||
@@ -170,7 +169,7 @@ export default function HomePage() {
           <section id="classrooms" className="hp-rooms">
             <div className="hp-section-heading">
               <span className="hp-small-label">ONLINE CLASSROOMS</span>
-              <h2>ห้องเรียนออนไลน์ทั้งหมด</h2>
+              <h2>ห้องเรียนออนไลน์</h2>
               <p>เลือกสาขาวิชาและชั้นปีของท่านเพื่อเข้าสู่ห้องเรียน</p>
             </div>
 
@@ -178,7 +177,7 @@ export default function HomePage() {
             <div className="hp-toolbar">
               <div className="hp-tabs" role="tablist">
                 {TABS.map((t) => {
-                  const count = t.key === "all" ? countAll : t.key === "ปวช" ? countVoc : countHigh;
+                  const count = t.key === "ปวช" ? countVoc : countHigh;
                   return (
                     <button
                       key={t.key}
@@ -214,7 +213,7 @@ export default function HomePage() {
             {filtered.length === 0 ? (
               <div className="hp-empty">
                 <h3>ไม่พบสาขาวิชาที่ค้นหา</h3>
-                <p>กรุณาลองใช้คำค้นอื่น หรือเลือกระดับชั้นเป็น "ทั้งหมด"</p>
+                <p>กรุณาลองใช้คำค้นอื่น หรือเปลี่ยนระดับชั้นที่ต้องการ</p>
               </div>
             ) : (
               <div className="hp-room-grid">
@@ -1051,4 +1050,143 @@ const styles = `
 
     .hp-footer-inner { flex-direction: column; text-align: center; }
   }
+
+  /* ========== RESPONSIVE REFINEMENT ========== */
+  .hp-root button:focus-visible,
+  .hp-root input:focus-visible {
+    outline: 3px solid rgba(35,136,237,.35);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 850px) {
+    .hp-wrap { width: min(100% - 32px, 720px); }
+    .hp-hero-content { padding: 38px 0 34px; }
+    .hp-room-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .hp-room-card { padding: 18px; }
+    .hp-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .hp-link-card { min-height: 140px; padding: 16px 10px 22px; }
+    .hp-link-card h3 { font-size: 16px; }
+    .hp-link-card p { font-size: 12px; }
+    .hp-steps-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .hp-step-card { padding: 8px 12px; border: 0; }
+  }
+
+  @media (max-width: 600px) {
+    .hp-wrap { width: calc(100% - 28px); }
+
+    /* Hero: ลดพื้นที่ส่วนหัวและจัดโลโก้แนวนอน */
+    .hp-hero-content { padding: 22px 0 22px; }
+    .hp-brand { flex-direction: row; justify-content: center; gap: 10px; }
+    .hp-brand-logo { width: 48px; height: 48px; }
+    .hp-college { max-width: 245px; font-size: 15px; line-height: 1.4; text-align: left; }
+    .hp-root .hp-title { margin-top: 12px; font-size: clamp(34px, 10vw, 44px); line-height: 1.2; }
+    .hp-root .hp-slogan { margin-top: 4px; font-size: 16px; }
+    .hp-root .hp-lead { max-width: 340px; margin-top: 7px; font-size: 12px; line-height: 1.55; }
+    .hp-desktop { display: none; }
+
+    .hp-hero-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      width: 100%;
+      max-width: 390px;
+      margin: 15px auto 0;
+    }
+    .hp-primary-btn, .hp-secondary-btn {
+      min-width: 0;
+      width: 100%;
+      padding: 10px 8px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
+
+    /* ตัวเลขสรุปอยู่แถวเดียว ประหยัดพื้นที่หน้าจอ */
+    .hp-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 15px; }
+    .hp-stat { padding: 9px 3px; border-radius: 10px; }
+    .hp-stat strong { font-size: 20px; }
+    .hp-stat span { display: block; font-size: 9px; line-height: 1.35; }
+
+    .hp-rooms { padding: 28px 0 16px; scroll-margin-top: 58px; }
+    .hp-section-heading { margin-bottom: 16px; }
+    .hp-small-label { font-size: 9px; letter-spacing: 1.5px; }
+    .hp-section-heading h2 { font-size: 21px; line-height: 1.35; }
+    .hp-section-heading p { margin-top: 3px; font-size: 11px; }
+
+    /* ตัวกรองและค้นหาเรียงในแนวตั้ง กดง่าย */
+    .hp-toolbar { flex-direction: column; align-items: stretch; gap: 9px; margin-bottom: 14px; }
+    .hp-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 11px; }
+    .hp-tab { flex: 1; justify-content: center; gap: 5px; padding: 8px 5px; font-size: 12px; }
+    .hp-tab-count { min-width: 18px; padding: 0 5px; font-size: 10px; line-height: 18px; }
+    .hp-search { max-width: none; flex: none; }
+    .hp-search input { padding: 10px 38px 10px 12px; border-radius: 10px; font-size: 12px; }
+
+    /* การ์ดห้องเรียนแบบกระชับ แต่ยังเลือกชั้นปีได้ชัดเจน */
+    .hp-room-grid { grid-template-columns: 1fr; gap: 10px; }
+    .hp-room-card { padding: 13px 14px; border-top-width: 3px; border-radius: 13px; }
+    .hp-room-top { margin-bottom: 7px; }
+    .hp-room-no { width: 32px; height: 32px; border-radius: 9px; font-size: 12px; }
+    .hp-room-badge { padding: 2px 10px; font-size: 10px; }
+    .hp-room-name { font-size: 15px; line-height: 1.4; }
+    .hp-room-desc { min-height: 0; margin-top: 2px; font-size: 11px; line-height: 1.5; }
+    .hp-room-meta { display: none; }
+    .hp-room-years { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    .hp-room-years-label { margin: 0; font-size: 10px; }
+    .hp-year-list { gap: 5px; }
+    .hp-year-btn { padding: 5px 9px; font-size: 10px; }
+    .hp-enter-btn { margin-top: 9px; padding: 8px 12px; border-radius: 9px; font-size: 12px; }
+    .hp-room-years + .hp-enter-btn { margin-top: 9px; }
+    .hp-empty { padding: 30px 14px; }
+    .hp-empty h3 { font-size: 15px; }
+    .hp-empty p { font-size: 11px; }
+
+    /* เมนูด่วนเป็น 3 ช่องแนวนอน */
+    .hp-quick-section { padding: 22px 0 10px; }
+    .hp-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+    .hp-link-card { min-height: 112px; padding: 12px 5px 18px; border-radius: 12px; }
+    .hp-card-circle { width: 34px; height: 34px; margin-bottom: 7px; }
+    .hp-card-circle span { width: 13px; height: 13px; border-width: 2px; }
+    .hp-link-card h3 { font-size: 11px; line-height: 1.4; }
+    .hp-link-card p { margin-top: 3px; font-size: 9px; line-height: 1.35; }
+    .hp-card-arrow { right: 8px; bottom: 5px; font-size: 16px; }
+
+    .hp-section { padding: 25px 0; }
+    .hp-root .hp-section-title { margin-bottom: 14px; font-size: 19px; }
+    .hp-steps-grid { grid-template-columns: 1fr; gap: 8px; }
+    .hp-step-card { display: grid; grid-template-columns: 34px 1fr; column-gap: 10px; padding: 8px 4px; text-align: left; }
+    .hp-step-no { grid-row: span 2; width: 30px; height: 30px; margin: 0; font-size: 13px; }
+    .hp-step-card h3 { align-self: end; font-size: 13px; }
+    .hp-step-card p { max-width: none; margin: 1px 0 0; font-size: 11px; line-height: 1.5; }
+
+    .hp-level-box { padding: 12px 13px; border-radius: 12px; }
+    .hp-level-item { align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 11px; line-height: 1.55; }
+    .hp-level-check { width: 17px; height: 17px; flex-basis: 17px; font-size: 10px; }
+
+    .hp-contact { flex-direction: row; justify-content: flex-start; gap: 10px; margin: 4px auto 25px; padding: 14px; border-radius: 12px; text-align: left; }
+    .hp-contact-circle { width: 36px; height: 36px; flex-basis: 36px; font-size: 19px; }
+    .hp-contact-content { text-align: left; }
+    .hp-contact-content > span { font-size: 10px; }
+    .hp-contact h2 { font-size: 14px; }
+    .hp-contact p { margin-top: 2px; font-size: 10px; line-height: 1.45; }
+
+    .hp-footer { padding: 16px 0; }
+    .hp-footer-inner { flex-direction: column; gap: 5px; text-align: center; font-size: 10px; }
+  }
+
+  @media (max-width: 360px) {
+    .hp-college { max-width: 205px; font-size: 13px; }
+    .hp-root .hp-title { font-size: 32px; }
+    .hp-stat strong { font-size: 18px; }
+    .hp-stat span { font-size: 8px; }
+    .hp-year-btn { padding: 5px 7px; }
+    .hp-link-card h3 { font-size: 10px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hp-root *, .hp-root *::before, .hp-root *::after {
+      scroll-behavior: auto !important;
+      transition-duration: .01ms !important;
+      animation-duration: .01ms !important;
+    }
+  }
+
 `;

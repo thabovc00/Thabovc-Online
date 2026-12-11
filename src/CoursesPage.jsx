@@ -146,14 +146,19 @@ export default function CoursesPage() {
         setRegisteredCourses(updatedReg);
         localStorage.setItem("registeredCourses", JSON.stringify(updatedReg));
 
-        await Swal.fire({
+        const done = await Swal.fire({
           icon: "success",
           title: "ลงทะเบียนสำเร็จ!",
-          text: "กำลังพาไปหน้าวิชาเรียนของฉัน...",
-          timer: 1500,
-          showConfirmButton: false,
+          text: "ต้องการไปหน้าจัดการเรียนเลยหรือไม่?",
+          showCancelButton: true,
+          confirmButtonText: "ไปหน้าจัดการเรียน",
+          cancelButtonText: "ตกลง",
+          confirmButtonColor: "#64748b", // ไปหน้าจัดการเรียน = เทา
+          cancelButtonColor: "#10b981", // ตกลง = เขียว
+          reverseButtons: true, // ตกลงอยู่ซ้าย
         });
-        navigate(PROFILE_PATH);
+        // กด "ตกลง" หรือปิดป๊อปอัป = อยู่หน้านี้ต่อ, กด "ไปหน้าจัดการเรียน" ค่อยเปลี่ยนหน้า
+        if (done.isConfirmed) navigate(PROFILE_PATH);
       } catch (err) {
         Swal.fire(
           "เกิดข้อผิดพลาด",
@@ -1111,7 +1116,7 @@ export default function CoursesPage() {
           marginTop: 40,
         }}
       >
-        © 2026 LearnHub — ระบบจัดการเรียนรู้ออนไลน์
+        © 2026 เทคโนโลยีวิชาชีพท่าบ่อ — ระบบจัดการเรียนรู้ออนไลน์
       </footer>
     </>
   );

@@ -50,6 +50,19 @@ export default function StudentCheckInPage() {
   const isStudent =
     localStorage.getItem("isLoggedIn") === "true" && (localStorage.getItem("userRole") || "student") === "student";
 
+  // ย้อนกลับไปหน้าที่เพิ่งมา (เช่นหน้าวิชา) ถ้าเปิดหน้านี้ตรง ๆ ให้ไปหน้าวิชานั้นแทน
+  const openedInNewTab = !!window.opener; // เปิดมาจากปุ่มที่สั่งเปิดแท็บใหม่
+  const goBack = () => {
+    const fallback = `/course/${encodeURIComponent(courseId)}`;
+    if (openedInNewTab) {
+      window.close(); // ปิดแท็บนี้ กลับไปแท็บเดิมที่ยังค้างอยู่
+      setTimeout(() => navigate(fallback), 200); // ถ้าเบราว์เซอร์ไม่ยอมปิด ให้พาไปหน้าเดิมแทน
+      return;
+    }
+    if (window.history.state && window.history.state.idx > 0) navigate(-1);
+    else navigate(fallback);
+  };
+
   const [course, setCourse] = useState(null);
   const [data, setData] = useState(null);
   const [offsetMs, setOffsetMs] = useState(0);
@@ -137,16 +150,18 @@ export default function StudentCheckInPage() {
   const s = data?.student;
   const round = data?.round;
   const lateNow = round?.late_after && Date.now() + offsetMs > new Date(round.late_after).getTime();
+  // ถ้ากำลังเปิดเช็คชื่อและยังไม่ได้เช็ค → แสดงปุ่มใหญ่ติดขอบล่างจอ (กดได้เลยโดยไม่ต้องเลื่อน)
+  const needsBar = data?.state === "open" && !data?.my_status;
 
   return (
     <>
       <Navbar />
-      <div style={{ maxWidth: 520, margin: "0 auto", padding: "18px 14px 60px" }}>
+      <div style={{ width: "100%", maxWidth: 900, margin: "0 auto", boxSizing: "border-box", padding: `14px 12px ${needsBar ? 130 : 40}px` }}>
         <button
-          onClick={() => navigate("/profile")}
+          onClick={goBack}
           style={{ border: "1px solid #cbd5e1", background: "#fff", color: "#475569", borderRadius: 10, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", marginBottom: 14 }}
         >
-          ← กลับ
+          {openedInNewTab ? "✕ ปิดหน้านี้" : "← กลับ"}
         </button>
 
         <div style={{ marginBottom: 14 }}>
@@ -204,13 +219,7 @@ export default function StudentCheckInPage() {
                     <div style={{ fontSize: 16, fontWeight: 700, color: "#15803d" }}>เช็คชื่อแล้ว ({STATUS[data.my_status]?.label})</div>
                   </div>
                 ) : (
-                  <button
-                    onClick={checkIn}
-                    disabled={busy}
-                    style={{ width: "100%", minHeight: 60, borderRadius: 16, border: "none", background: "linear-gradient(135deg,#16a34a,#15803d)", color: "#fff", fontSize: 18, fontWeight: 800, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.7 : 1, boxShadow: "0 6px 16px rgba(22,163,74,0.3)" }}
-                  >
-                    {busy ? "กำลังบันทึก..." : "✋ ยืนยันเข้าเรียน"}
-                  </button>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#15803d" }}>👇 กดปุ่มสีเขียวด้านล่างเพื่อยืนยันเข้าเรียน</div>
                 )}
               </div>
             ) : (
@@ -218,6 +227,12 @@ export default function StudentCheckInPage() {
                 <div style={{ fontSize: 30 }}>🕐</div>
                 <div style={{ fontSize: 15, fontWeight: 700, color: "#475569", margin: "4px 0" }}>ตอนนี้ยังไม่เปิดเช็คชื่อ</div>
                 <div style={{ fontSize: 12 }}>หน้านี้อัปเดตเองอัตโนมัติ เมื่อครูเปิดเช็คชื่อจะมีปุ่มขึ้นให้กด</div>
+                <button
+                  onClick={() => load(true)}
+                  style={{ marginTop: 14, width: "100%", minHeight: 48, borderRadius: 14, border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontSize: 15, fontWeight: 700, cursor: "pointer" }}
+                >
+                  🔄 รีเฟรชตอนนี้
+                </button>
               </div>
             )}
 
@@ -227,7 +242,7 @@ export default function StudentCheckInPage() {
                 <span style={{ fontSize: 15, fontWeight: 700, color: "#1e293b" }}>ประวัติการเข้าเรียน</span>
                 <span style={{ fontSize: 12, color: "#94a3b8" }}>เข้าเรียน {attended} / {counted.length} ครั้ง</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(56px, 1fr))", gap: 6 }}>
                 {Array.from({ length: totalRounds }, (_, i) => i + 1).map((n) => {
                   const st = byNo[n];
                   const m = STATUS[st];
@@ -246,6 +261,25 @@ export default function StudentCheckInPage() {
           </>
         )}
       </div>
+
+      {/* ── แถบปุ่มเช็คชื่อติดขอบล่างจอ: อยู่ในระยะนิ้วโป้ง กดได้ทันทีโดยไม่ต้องเลื่อนหน้า ── */}
+      {needsBar && (
+        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 50, background: "rgba(255,255,255,0.96)", backdropFilter: "blur(6px)", borderTop: "1px solid #bbf7d0", boxShadow: "0 -6px 20px rgba(0,0,0,0.08)", padding: "10px 12px calc(12px + env(safe-area-inset-bottom, 0px))" }}>
+          <div style={{ maxWidth: 900, margin: "0 auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "#475569", marginBottom: 8, fontWeight: 600 }}>
+              <span>ครั้งที่ {round.round_no} จาก {totalRounds}</span>
+              <span>ปิดใน <Countdown closesAt={round.closes_at} offsetMs={offsetMs} /></span>
+            </div>
+            <button
+              onClick={checkIn}
+              disabled={busy}
+              style={{ width: "100%", minHeight: 64, borderRadius: 16, border: "none", background: lateNow ? "linear-gradient(135deg,#d97706,#b45309)" : "linear-gradient(135deg,#16a34a,#15803d)", color: "#fff", fontSize: 20, fontWeight: 800, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.7 : 1, boxShadow: "0 6px 16px rgba(22,163,74,0.3)", touchAction: "manipulation" }}
+            >
+              {busy ? "กำลังบันทึก..." : lateNow ? "✋ ยืนยันเข้าเรียน (สาย)" : "✋ ยืนยันเข้าเรียน"}
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

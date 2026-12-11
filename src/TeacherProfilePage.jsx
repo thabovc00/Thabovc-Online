@@ -5,6 +5,8 @@ import Navbar from "./components/Navbar";
 import Swal from "sweetalert2";
 import { supabase } from "./supabaseClient";
 import { logActivity } from "./activityLog";
+import ExamDashboard from "./ExamDashboard";
+import Pagination from "./components/Pagination";
 import {
   openEditCourseDialog,
   esc,
@@ -50,6 +52,9 @@ const SCHEDULE_MAJORS = {
 const COURSE_FIELDS =
   "id, subject, subject_code, color, level, created_by, teacher";
 
+// จำนวนวิชาต่อหน้า (แท็บ "วิชาที่ฉันสอน" / "วิชาที่ฉันเพิ่ม")
+const PAGE_SIZE = 8;
+
 const btnStyle = (bg, color, border) => ({
   padding: "6px 11px",
   borderRadius: 8,
@@ -92,6 +97,7 @@ export default function TeacherProfilePage() {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 992);
   const [loading, setLoading] = useState(true);
   const [allTeachers, setAllTeachers] = useState(null);
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 992);
@@ -704,10 +710,26 @@ image_position: readImagePosition(),
       light: "#eff6ff",
       border: "#bfdbfe",
     },
+    {
+      key: "exams",
+      label: "จัดการข้อสอบ",
+      count: null, // ตัวเลขอยู่ในแดชบอร์ดเอง
+      color: "#d97706",
+      light: "#fff8eb",
+      border: "#fde68a",
+    },
   ];
   const tab = tabs.find((t) => t.key === activeTab);
   const visibleList =
     activeTab === "teaching" ? teachingCourses : createdCourses;
+
+  // แบ่งหน้า: ถ้าลบวิชาจนหน้าปัจจุบันว่าง จะถอยไปหน้าสุดท้ายที่มีข้อมูลเอง
+  const pageCount = Math.max(1, Math.ceil(visibleList.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pagedList = visibleList.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
 
   const COURSE_GRID = `minmax(0,1.3fr) 130px minmax(${
     activeTab === "created" ? 460 : 340
@@ -963,35 +985,20 @@ image_position: readImagePosition(),
           </button>
 
           <button
-            onClick={() => navigate("/exam-midterm")}
-            style={{
-              width: "100%",
-              padding: "10px 14px",
-              background: "#eff6ff",
-              color: "#2563eb",
-              border: "1px solid #bfdbfe",
-              borderRadius: "12px",
-              fontSize: "13px",
-              fontWeight: "600",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "8px",
-              marginBottom: "10px",
-              transition: "all 0.2s",
+            onClick={() => {
+              setActiveTab("exams");
+              setPage(1);
+              if (isMobile) {
+                document
+                  .getElementById("teacher-main")
+                  ?.scrollIntoView({ behavior: "smooth" });
+              }
             }}
-          >
-            ข้อสอบกลางภาค
-          </button>
-
-          <button
-            onClick={() => navigate("/exam-final")}
             style={{
               width: "100%",
               padding: "10px 14px",
-              background: "#fff8eb",
-              color: "#d97706",
+              background: activeTab === "exams" ? "#d97706" : "#fff8eb",
+              color: activeTab === "exams" ? "#fff" : "#d97706",
               border: "1px solid #fde68a",
               borderRadius: "12px",
               fontSize: "13px",
@@ -1005,11 +1012,11 @@ image_position: readImagePosition(),
               transition: "all 0.2s",
             }}
           >
-            ข้อสอบปลายภาค
+            📋 จัดการข้อสอบ
           </button>
 
           <button
-            onClick={() => navigate("/attendance")}
+            onClick={() => window.open("/attendance", "_blank")}
             style={{
               width: "100%",
               padding: "10px 14px",
@@ -1078,7 +1085,7 @@ image_position: readImagePosition(),
         </aside>
 
         {/* Main */}
-        <main style={{ flex: 1, minWidth: 0, width: "100%" }}>
+        <main id="teacher-main" style={{ flex: 1, minWidth: 0, width: "100%" }}>
           <div style={{ marginBottom: 16 }}>
             <h1
               style={{
@@ -1088,11 +1095,12 @@ image_position: readImagePosition(),
                 margin: "0 0 4px",
               }}
             >
-              วิชาของฉัน
+              {activeTab === "exams" ? "จัดการข้อสอบ" : "วิชาของฉัน"}
             </h1>
             <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>
-              แยกชัดเจนระหว่าง "วิชาที่ฉันสอน" (ลงชื่อเป็นผู้สอน) และ
-              "วิชาที่ฉันเพิ่ม" (เป็นผู้สร้างวิชาในระบบ)
+              {activeTab === "exams"
+                ? "เพิ่ม แก้ไข เปิด/ปิดการสอบ กลางภาคและปลายภาคได้จากที่นี่ ไม่ต้องเข้าหน้าข้อสอบ"
+                : 'แยกชัดเจนระหว่าง "วิชาที่ฉันสอน" (ลงชื่อเป็นผู้สอน) และ "วิชาที่ฉันเพิ่ม" (เป็นผู้สร้างวิชาในระบบ)'}
             </p>
           </div>
 
@@ -1112,7 +1120,10 @@ image_position: readImagePosition(),
                   key={t.key}
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setActiveTab(t.key)}
+                  onClick={() => {
+                    setActiveTab(t.key);
+                    setPage(1);
+                  }}
                   style={{
                     flex: isMobile ? "1 1 100%" : "0 0 auto",
                     padding: "10px 18px",
@@ -1132,6 +1143,7 @@ image_position: readImagePosition(),
                 >
                   <span>{t.icon}</span>
                   {t.label}
+                  {t.count != null && (
                   <span
                     style={{
                       minWidth: 22,
@@ -1147,11 +1159,16 @@ image_position: readImagePosition(),
                   >
                     {loading ? "…" : t.count}
                   </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
+          {activeTab === "exams" ? (
+            <ExamDashboard isMobile={isMobile} />
+          ) : (
+            <>
           <div
             style={{
               display: "flex",
@@ -1393,7 +1410,7 @@ image_position: readImagePosition(),
                   gap: isMobile ? 12 : 0,
                 }}
               >
-                {visibleList.map((course, idx) => {
+                {pagedList.map((course, idx) => {
                   const inCreatedTab = activeTab === "created";
 
                   const chips = (
@@ -1595,6 +1612,17 @@ image_position: readImagePosition(),
             )}
           </div>
 
+          {!loading && (
+            <Pagination
+              page={safePage}
+              total={visibleList.length}
+              pageSize={PAGE_SIZE}
+              onChange={setPage}
+              accent={tab.color}
+            />
+          )}
+            </>
+          )}
         </main>
       </div>
     </>

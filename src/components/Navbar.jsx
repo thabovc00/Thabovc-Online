@@ -127,13 +127,12 @@ export default function Navbar() {
             style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}
             onClick={() => navigate("/HomePage")}
           >
-            <div style={{
-              width: 34, height: 34, borderRadius: 9, flexShrink: 0,
-              background: "linear-gradient(135deg,#2563eb,#7c3aed)",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: 17, color: "#fff", fontWeight: 700,
-            }}>L</div>
-            <span style={{ fontSize: 16, fontWeight: 700, color: "#1e293b" }}>LearnHub</span>
+            <img
+  src="/images/logo.png"
+  alt="โลโก้วิทยาลัยเทคโนโลยีวิชาชีพท่าบ่อ"
+  style={{ width: 40, height: 40, objectFit: "contain", flexShrink: 0 }}
+/>
+            <span style={{ fontSize: 16, fontWeight: 700, color: "#1e293b" }}>เทคโนโลยีวิชาชีพท่าบ่อ</span>
           </div>
 
           <div className="lh-desktop-nav" style={{ display: "flex", gap: 2 }}>

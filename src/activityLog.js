@@ -8,7 +8,7 @@
 // หลักการ: บันทึกแบบ "ยิงแล้วปล่อย" ไม่ await และไม่ทำให้หน้าเว็บช้าหรือพัง ถ้าบันทึกไม่สำเร็จจะเงียบไว้
 
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom"; 
 import { supabase } from "./supabaseClient";
 
 const SESSION_KEY = "activitySessionId";

@@ -737,6 +737,36 @@ export default function CourseDetail() {
           </div>
         </header>
 
+        {/* ── เช็คชื่อเข้าเรียน: นักเรียนที่ลงทะเบียนแล้ว / ครูทุกคน ── */}
+        {isLoggedIn && userRole === "student" && isRegistered && (
+          <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 20, padding: "14px 16px", marginBottom: 20, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: "#166534", fontSize: 15 }}>✅ เช็คชื่อเข้าเรียน</div>
+              <div style={{ fontSize: 12, color: "#15803d", marginTop: 2 }}>เมื่อครูเปิดเช็คชื่อ กดปุ่มนี้เพื่อยืนยันเข้าเรียน</div>
+            </div>
+            <button
+              onClick={() => window.open(`/check-in/${encodeURIComponent(course.id)}`, "_blank")}
+              style={{ minHeight: 48, padding: "0 24px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#16a34a,#15803d)", color: "#fff", fontSize: 15, fontWeight: 800, cursor: "pointer", width: isMobile ? "100%" : "auto" }}
+            >
+              เช็คชื่อ
+            </button>
+          </div>
+        )}
+        {isLoggedIn && userRole === "teacher" && (
+          <div style={{ background: "#eff6ff", border: "1px solid #93c5fd", borderRadius: 20, padding: "14px 16px", marginBottom: 20, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: "#1e3a8a", fontSize: 15 }}>📋 เช็คชื่อนักเรียน</div>
+              <div style={{ fontSize: 12, color: "#1d4ed8", marginTop: 2 }}>เปิดเช็คชื่อ/ดูสมุดเช็คชื่อของวิชานี้ เลือกห้องได้หลายห้อง</div>
+            </div>
+            <button
+              onClick={() => window.open(`/attendance?course=${encodeURIComponent(course.id)}`, "_blank")}
+              style={{ minHeight: 48, padding: "0 24px", borderRadius: 14, border: "none", background: "linear-gradient(135deg,#2563eb,#1d4ed8)", color: "#fff", fontSize: 15, fontWeight: 800, cursor: "pointer", width: isMobile ? "100%" : "auto" }}
+            >
+              เปิดหน้าเช็คชื่อ
+            </button>
+          </div>
+        )}
+
         <div
           style={{
             display: "flex",

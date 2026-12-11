@@ -5,6 +5,7 @@ import Navbar from "./components/Navbar";
 import Swal from "sweetalert2";
 import { supabase } from "./supabaseClient";
 import { getExamStatus, useServerNow, EXAM_STATUS_STYLE } from "./examStatus";
+import Pagination from "./components/Pagination";
 
 const majorTranslations = {
   "automotive": "ช่างยนต์",
@@ -52,6 +53,12 @@ const EXAM_TYPES = [
   { key: "final",   table: "exam_final",   label: "สอบปลายภาค", icon: "🎓", color: "#E99A16", bg: "#fffbeb", border: "#fde68a" },
 ];
 
+// จำนวนวิชาต่อหน้าในรายการวิชาเรียน
+const PAGE_SIZE = 8;
+
+// คอลัมน์ตารางวิชา (หัวตารางและแถวใช้ค่าเดียวกัน จะได้ตรงกันเสมอ)
+const COURSE_GRID = "32px minmax(0,2fr) 110px minmax(0,1.4fr) 250px";
+
 export default function ProfilePage() {
   const navigate = useNavigate();
   const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
@@ -70,6 +77,8 @@ export default function ProfilePage() {
   const [loadingExams, setLoadingExams]       = useState(true);
   const [examError, setExamError]             = useState("");
   const [isMobile, setIsMobile]               = useState(window.innerWidth <= 992);
+  const [activeTab, setActiveTab]               = useState("courses"); // courses | exams
+  const [page, setPage]                       = useState(1);
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 992);
@@ -319,6 +328,33 @@ const handleViewSchedule = async () => {
     setSelectedCourses(selectedCourses.length === myCourses.length ? [] : myCourses.map(c => c.id));
   };
 
+  // ── ตัวเลขสรุปบนแดชบอร์ด ──
+  const allExams = [...exams.midterm, ...exams.final];
+  const examCounts = allExams.reduce((c, e) => {
+    const state = getExamStatus(e, now).state;
+    c[state] = (c[state] || 0) + 1;
+    return c;
+  }, {});
+  const openExamCount = examCounts.open || 0;
+  const upcomingExamCount = examCounts.upcoming || 0;
+
+  // แบ่งหน้ารายวิชา: ถ้าลบวิชาจนหน้าปัจจุบันว่าง จะถอยไปหน้าสุดท้ายเอง
+  const pageCount = Math.max(1, Math.ceil(myCourses.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pagedCourses = myCourses.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const tabs = [
+    { key: "courses", label: "วิชาเรียนของฉัน", count: myCourses.length, loading: loadingCourses, color: "#2563eb" },
+    { key: "exams", label: "การสอบ", count: allExams.length, loading: loadingExams, color: "#d97706" },
+  ];
+
+  const statCards = [
+    { label: "วิชาที่ลงทะเบียน", icon: "📚", value: myCourses.length, loading: loadingCourses, color: "#2563eb", bg: "#eff6ff", tab: "courses" },
+    { label: "ข้อสอบที่เปิดอยู่", icon: "🟢", value: openExamCount, loading: loadingExams, color: "#047857", bg: "#ecfdf5", tab: "exams" },
+    { label: "กำลังจะเปิดสอบ", icon: "🟡", value: upcomingExamCount, loading: loadingExams, color: "#b45309", bg: "#fffbeb", tab: "exams" },
+    { label: "ข้อสอบทั้งหมด", icon: "📝", value: allExams.length, loading: loadingExams, color: "#475569", bg: "#f1f5f9", tab: "exams" },
+  ];
+
   // ── Mobile card ──
   const renderMobileCard = (course, idx) => {
     const selected = selectedCourses.includes(course.id);
@@ -348,18 +384,18 @@ const handleViewSchedule = async () => {
               {course.teacher}
             </span>
           </div>
-          <div style={{ display: "flex", gap: 8, marginTop: 10, paddingLeft: 12 }}>
-            <button onClick={() => navigate(`/check-in/${course.id}`)} style={{
-              padding: "6px 14px", borderRadius: 8, border: "none",
-              background: "#16a34a", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer"
-            }}>✅ เช็คชื่อ</button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
             <button onClick={() => navigate(`/course/${course.id}`)} style={{
-              padding: "6px 14px", borderRadius: 8, border: "1px solid #bfdbfe",
-              background: "#eff6ff", color: "#2563eb", fontSize: 12, fontWeight: 600, cursor: "pointer"
+              flex: "1 1 40%", padding: "11px 14px", borderRadius: 10, border: "none",
+              background: "#2563eb", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer"
             }}>เข้าเรียน</button>
+            <button onClick={() => window.open(`/check-in/${encodeURIComponent(course.id)}`, "_blank")} style={{
+              flex: "1 1 40%", padding: "11px 14px", borderRadius: 10, border: "none",
+              background: "#16a34a", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer"
+            }}>✅ เช็คชื่อ</button>
             <button disabled={isDeleting === course.id} onClick={() => handleUnenroll(course)} style={{
-              padding: "6px 14px", borderRadius: 8, border: "1px solid #fecaca",
-              background: "#fff5f5", color: "#ef4444", fontSize: 12, fontWeight: 600,
+              padding: "11px 14px", borderRadius: 10, border: "1px solid #fecaca",
+              background: "#fff5f5", color: "#ef4444", fontSize: 13, fontWeight: 600,
               cursor: isDeleting === course.id ? "not-allowed" : "pointer",
               opacity: isDeleting === course.id ? 0.5 : 1
             }}>
@@ -376,7 +412,7 @@ const handleViewSchedule = async () => {
     const selected = selectedCourses.includes(course.id);
     return (
       <div key={course.id} style={{
-        display: "grid", gridTemplateColumns: "32px minmax(0,2fr) 110px minmax(0,1.4fr) 250px",
+        display: "grid", gridTemplateColumns: COURSE_GRID,
         gap: 12, alignItems: "center", padding: "14px 16px",
         background: selected ? "#fef2f2" : idx % 2 === 0 ? "#fff" : "#fafafa",
         borderBottom: "1px solid #f1f5f9", transition: "background 0.15s"
@@ -396,7 +432,7 @@ const handleViewSchedule = async () => {
           {course.teacher}
         </span>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button onClick={() => navigate(`/check-in/${course.id}`)} style={{
+          <button onClick={() => window.open(`/check-in/${encodeURIComponent(course.id)}`, "_blank")} style={{
             padding: "5px 12px", borderRadius: 8, border: "none",
             background: "#16a34a", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap"
           }}>✅ เช็คชื่อ</button>
@@ -432,7 +468,7 @@ const handleViewSchedule = async () => {
           )}
         </div>
 
-        <div style={{ maxHeight: 260, overflowY: "auto" }}>
+        <div style={{ maxHeight: 420, overflowY: "auto" }}>
           {loadingExams ? (
             <p style={{ ...note, color: "#64748b", margin: 0 }}>กำลังโหลดรายการข้อสอบ...</p>
           ) : examError ? (
@@ -447,11 +483,11 @@ const handleViewSchedule = async () => {
               const st = EXAM_STATUS_STYLE[status.state];
               return (
                 <div key={item.id} style={{
-                  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+                  display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10,
                   padding: "12px 16px", background: idx % 2 === 0 ? "#fff" : "#fafafa",
                   borderBottom: idx === items.length - 1 ? "none" : "1px solid #f1f5f9"
                 }}>
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b", lineHeight: 1.45, overflowWrap: "anywhere" }}>
                       {item.subject_name}
                     </div>
@@ -492,12 +528,48 @@ const handleViewSchedule = async () => {
     <>
       <Navbar />
       <div style={{
-        display: "flex", gap: 28, maxWidth: 1100, margin: "0 auto",
-        padding: isMobile ? "16px" : "36px 24px",
+        display: "flex", gap: 28, width: "100%", maxWidth: "none", margin: 0,
+        boxSizing: "border-box",
+        padding: isMobile ? "16px" : "36px 40px",
         flexDirection: isMobile ? "column" : "row",
         alignItems: "flex-start"
       }}>
         {/* ── Sidebar ── */}
+        {isMobile ? (
+          <aside style={{
+            width: "100%", boxSizing: "border-box", background: "#fff", borderRadius: 16,
+            border: "1px solid #e2e8f0", padding: 14, boxShadow: "0 2px 12px rgba(0,0,0,0.04)"
+          }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{
+                width: 52, height: 52, borderRadius: "50%", flexShrink: 0,
+                background: "linear-gradient(135deg,#2563eb,#7c3aed)", color: "#fff",
+                fontSize: 22, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center"
+              }}>{studentInfo.initial}</div>
+              <div style={{ minWidth: 0 }}>
+                <h2 style={{ fontSize: 16, fontWeight: 700, color: "#1e293b", margin: "0 0 4px", overflowWrap: "anywhere" }}>{studentInfo.name}</h2>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <span style={{ background: "#eff6ff", color: "#2563eb", fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 100 }}>
+                    {studentInfo.level || "ไม่ระบุชั้น"}
+                  </span>
+                  <span style={{ background: "#f1f5f9", color: "#475569", fontSize: 11, fontWeight: 600, padding: "2px 9px", borderRadius: 100 }}>
+                    {studentInfo.major}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+              <button onClick={handleViewSchedule} style={{
+                padding: "11px 8px", background: "#0f172a", color: "#fff", border: "none",
+                borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer"
+              }}>📅 ตารางเรียน</button>
+              <button onClick={() => window.open("/login-history", "_blank")} style={{
+                padding: "11px 8px", background: "#fff", color: "#334155", border: "1px solid #cbd5e1",
+                borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer"
+              }}>🕘 ประวัติใช้งาน</button>
+            </div>
+          </aside>
+        ) : (
         <aside style={{
           width: isMobile ? "100%" : 280, flexShrink: 0, background: "#fff", borderRadius: 20,
           border: "1px solid #e2e8f0", padding: "28px 20px", textAlign: "center",
@@ -515,16 +587,18 @@ const handleViewSchedule = async () => {
             🎓 นักศึกษาในระบบ
           </span>
           <hr style={{ border: "none", borderTop: "1px solid #f1f5f9", margin: "0 0 18px" }} />
+          <div style={{ textAlign: "left", marginBottom: 14, background: "#f8fafc", padding: 12, borderRadius: 12, border: "1px solid #f1f5f9" }}>
           {[
             { label: "ระดับชั้น", value: studentInfo.level || "ไม่ระบุ" },
             { label: "สาขาวิชา", value: studentInfo.major },
             { label: "วิชาที่ลงทะเบียน", value: `${myCourses.length} วิชา` }
-          ].map(item => (
-            <div key={item.label} style={{ textAlign: "left", marginBottom: 14 }}>
+          ].map((item, i, arr) => (
+            <div key={item.label} style={{ textAlign: "left", marginBottom: i === arr.length - 1 ? 0 : 12 }}>
               <p style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600, margin: "0 0 2px", textTransform: "uppercase", letterSpacing: "0.5px" }}>{item.label}</p>
               <p style={{ fontSize: 14, fontWeight: 600, color: "#334155", margin: 0 }}>{item.value}</p>
             </div>
           ))}
+          </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, fontSize: 13, color: "#10b981", fontWeight: 600, marginBottom: 20 }}>
             <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981" }} />
             ออนไลน์กำลังใช้งาน
@@ -568,14 +642,77 @@ const handleViewSchedule = async () => {
   🕘 ประวัติการใช้งาน
 </button>
         </aside>
+        )}
 
         {/* ── Main ── */}
-        <main style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ marginBottom: 20 }}>
-            <h1 style={{ fontSize: 22, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>วิชาเรียนของฉัน</h1>
-            <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>ลงทะเบียนแล้วทั้งหมด {myCourses.length} วิชา</p>
+        <main style={{ flex: 1, minWidth: 0, width: "100%" }}>
+          <div style={{ marginBottom: 16 }}>
+            <h1 style={{ fontSize: 22, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>แดชบอร์ดการเรียน</h1>
+            <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>ภาพรวมวิชาที่ลงทะเบียนและการสอบของคุณ</p>
           </div>
 
+          {/* ── การ์ดสรุป ── */}
+          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(auto-fit, minmax(150px, 1fr))", gap: isMobile ? 10 : 12, marginBottom: 16 }}>
+            {statCards.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                onClick={() => { setActiveTab(c.tab); setPage(1); }}
+                style={{
+                  textAlign: "left", cursor: "pointer", padding: isMobile ? "10px 12px" : "14px 16px", borderRadius: 14,
+                  background: "#fff", border: "1px solid #e2e8f0",
+                  display: "flex", alignItems: "center", gap: isMobile ? 10 : 12,
+                  boxShadow: "0 2px 12px rgba(0,0,0,0.03)"
+                }}
+              >
+                <span style={{ width: 40, height: 40, borderRadius: 10, background: c.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>
+                  {c.icon}
+                </span>
+                <span>
+                  <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#94a3b8" }}>{c.label}</span>
+                  <span style={{ display: "block", fontSize: 22, fontWeight: 700, color: c.color, lineHeight: 1.3 }}>
+                    {c.loading ? "…" : c.value}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* ── แท็บ ── */}
+          <div role="tablist" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+            {tabs.map((t) => {
+              const active = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => { setActiveTab(t.key); setPage(1); }}
+                  style={{
+                    flex: isMobile ? "1 1 0" : "0 0 auto",
+                    padding: isMobile ? "11px 10px" : "10px 18px", borderRadius: 12, fontSize: isMobile ? 13 : 14, fontWeight: 700, cursor: "pointer",
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+                    border: `1.5px solid ${active ? t.color : "#e2e8f0"}`,
+                    background: active ? t.color : "#fff",
+                    color: active ? "#fff" : "#475569",
+                    transition: "all 0.15s"
+                  }}
+                >
+                  {t.label}
+                  <span style={{
+                    minWidth: 22, padding: "0 7px", borderRadius: 999, fontSize: 12, lineHeight: "20px",
+                    background: active ? "rgba(255,255,255,0.25)" : "#f1f5f9",
+                    color: active ? "#fff" : "#64748b"
+                  }}>
+                    {t.loading ? "…" : t.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeTab === "courses" && (
+          <>
           {loadingCourses ? (
             <p style={{ textAlign: "center", padding: "40px 0", color: "#64748b", fontSize: 14, background: "#fff", borderRadius: 16, border: "1px solid #e2e8f0" }}>
               กำลังโหลดรายวิชาของคุณ...
@@ -618,7 +755,9 @@ const handleViewSchedule = async () => {
                 )}
 
                 {/* เลือกทั้งหมด */}
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={isMobile
+                  ? { display: "flex", alignItems: "center", gap: 8 }
+                  : { display: "grid", gridTemplateColumns: COURSE_GRID, gap: 12, alignItems: "center" }}>
                   <input type="checkbox"
                     checked={selectedCourses.length === myCourses.length && myCourses.length > 0}
                     onChange={toggleSelectAll}
@@ -629,24 +768,30 @@ const handleViewSchedule = async () => {
                   </span>
                   {!isMobile && (
                     <>
-                      <span style={{ flex: 1 }} />
-                      <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", width: 110 }}>รหัสวิชา</span>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", width: 160 }}>ผู้สอน</span>
-                      <span style={{ width: 250 }} />
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>รหัสวิชา</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>ผู้สอน</span>
+                      <span />
                     </>
                   )}
                 </div>
               </div>
 
               {/* รายการวิชา */}
-              {myCourses.map((course, idx) =>
+              {pagedCourses.map((course, idx) =>
                 isMobile ? renderMobileCard(course, idx) : renderDesktopRow(course, idx)
               )}
 
             </div>
           )}
+          {!loadingCourses && !loadError && myCourses.length > 0 && (
+            <Pagination page={safePage} total={myCourses.length} pageSize={PAGE_SIZE} onChange={setPage} accent="#2563eb" compact={isMobile} />
+          )}
+          </>
+          )}
+
           {/* ── ช่องการสอบ ── */}
-          <div style={{ marginTop: 28 }}>
+          {activeTab === "exams" && (
+          <div>
             <div style={{ marginBottom: 14 }}>
               <h2 style={{ fontSize: 20, fontWeight: 700, color: "#1e293b", margin: "0 0 4px" }}>การสอบของฉัน</h2>
               <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>
@@ -659,6 +804,7 @@ const handleViewSchedule = async () => {
               {EXAM_TYPES.map(renderExamCard)}
             </div>
           </div>
+          )}
 
         </main>
       </div>
