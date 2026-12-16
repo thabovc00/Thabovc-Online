@@ -11,6 +11,20 @@ const DEFAULT_LESSONS = [
 
 const MAX_LESSONS = 10;
 
+// ตรวจลิงก์ที่ครูวาง: เติม https:// ให้ถ้าลืมพิมพ์ และรับเฉพาะ http/https (กัน javascript: ฯลฯ)
+// คืนค่าลิงก์ที่ใช้ได้ หรือ "" ถ้าไม่ถูกต้อง
+const normalizeLinkUrl = (raw) => {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  try {
+    const u = new URL(withScheme);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : "";
+  } catch {
+    return "";
+  }
+};
+
 const DEFAULT_AVATAR =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
@@ -42,6 +56,7 @@ export default function CourseDetail() {
   const [isEditing, setIsEditing] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 992);
   const [savingLesson, setSavingLesson] = useState(null);
+  const [editingLesson, setEditingLesson] = useState(null); // บทที่กำลังแก้ไขแบบเร็ว (ไม่ต้องเปิดโหมดแก้ไขทั้งหน้า)
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 992);
@@ -342,6 +357,7 @@ export default function CourseDetail() {
         [index]: { url: row.url, title: row.title, quiz_url: row.quiz_url },
       }));
       setCourse((prev) => ({ ...prev, lessons: courseLessons }));
+      setEditingLesson(null);
 
       Swal.fire({
         toast: true,
@@ -474,6 +490,25 @@ export default function CourseDetail() {
     }
   };
 
+  // แก้ไขเฉพาะบทนี้ทันที (ปุ่มเล็กบนการ์ดบทเรียน) ไม่ต้องเลื่อนขึ้นไปกดโหมดแก้ไขด้านบน
+  const openLessonEdit = (index) => {
+    setEditingLesson(index);
+    setTimeout(() => {
+      document.getElementById(`lesson-card-${index}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
+  };
+
+  // ปิดโดยไม่บันทึก: คืนค่าที่พิมพ์ค้างไว้ให้เป็นค่าที่บันทึกในฐานข้อมูล
+  const closeLessonEdit = (index) => {
+    setEditLessons((prev) => {
+      const next = { ...prev };
+      if (dbLessons[index]) next[index] = dbLessons[index];
+      else delete next[index];
+      return next;
+    });
+    setEditingLesson(null);
+  };
+
   const handleCancelEdit = () => {
     setEditLessons(dbLessons);
     setEditContent(course.content || "");
@@ -548,6 +583,76 @@ export default function CourseDetail() {
     }
   };
 
+  // ✏️ เพิ่ม/แก้ไข/ลบลิงก์ของบทเรียนได้ทันทีจากการ์ดบทเรียน (ไม่ต้องเลื่อนขึ้นไปกดโหมดแก้ไขด้านบน)
+  // field: "url" = ลิงก์เข้าเรียน, "quiz_url" = ลิงก์แบบทดสอบท้ายบท
+  const handleQuickEditLink = async (index, field) => {
+    const lesson = courseLessons[index];
+    const isQuiz = field === "quiz_url";
+    const lessonTitle =
+      editLessons[index]?.title ?? dbLessons[index]?.title ?? lesson.title;
+    const current = editLessons[index]?.[field] ?? dbLessons[index]?.[field] ?? "";
+
+    const result = await Swal.fire({
+      title: isQuiz ? "ลิงก์แบบทดสอบท้ายบท" : "ลิงก์เข้าเรียน",
+      text: lessonTitle,
+      input: "text",
+      inputValue: current,
+      inputPlaceholder: isQuiz
+        ? "วางลิงก์ Google Forms / Quizizz ..."
+        : "วางลิงก์ Zoom / Google Meet / วิดีโอ ...",
+      showCancelButton: true,
+      showDenyButton: !!current,
+      confirmButtonText: "บันทึก",
+      denyButtonText: "ลบลิงก์",
+      cancelButtonText: "ยกเลิก",
+      confirmButtonColor: isQuiz ? "#16a34a" : "#2563eb",
+      inputValidator: (value) => {
+        if (!value || !value.trim()) {
+          return "กรุณาวางลิงก์ หรือกด \"ลบลิงก์\" เพื่อเอาลิงก์ออก";
+        }
+        return normalizeLinkUrl(value)
+          ? undefined
+          : "ลิงก์ไม่ถูกต้อง (ต้องเป็นลิงก์เว็บ เช่น https://...)";
+      },
+    });
+
+    if (!result.isConfirmed && !result.isDenied) return;
+    const nextValue = result.isDenied ? "" : normalizeLinkUrl(result.value);
+
+    const row = {
+      course_id: course.id,
+      lesson_number: index,
+      url: field === "url" ? nextValue : editLessons[index]?.url ?? dbLessons[index]?.url ?? "",
+      title: lessonTitle,
+      quiz_url:
+        field === "quiz_url"
+          ? nextValue
+          : editLessons[index]?.quiz_url ?? dbLessons[index]?.quiz_url ?? "",
+    };
+
+    try {
+      const { error } = await supabase
+        .from("course_links")
+        .upsert([row], { onConflict: "course_id,lesson_number" });
+      if (error) throw error;
+
+      const saved = { url: row.url, title: row.title, quiz_url: row.quiz_url };
+      setDbLessons((prev) => ({ ...prev, [index]: saved }));
+      setEditLessons((prev) => ({ ...prev, [index]: { ...prev[index], ...saved } }));
+
+      Swal.fire({
+        toast: true,
+        position: "top-end",
+        icon: "success",
+        title: result.isDenied ? "ลบลิงก์แล้ว" : "บันทึกลิงก์แล้ว",
+        showConfirmButton: false,
+        timer: 1500,
+      });
+    } catch (err) {
+      Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
+    }
+  };
+
   const renderBigLink = ({
     url,
     canAccess,
@@ -559,9 +664,20 @@ export default function CourseDetail() {
     emptyHint,
     emptyTitle,
     emptyText,
+    onEdit, // มีเฉพาะครูของวิชานี้: ปุ่มเพิ่ม/แก้ไขลิงก์ใต้กล่อง
+    editLabel,
   }) => {
     const hasUrl = !!url;
     return (
+      <div
+        style={{
+          flex: "1 1 260px",
+          minWidth: 0,
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        }}
+      >
       <a
         className={hasUrl ? "cd-big-link" : undefined}
         href={canAccess && hasUrl ? url : "#"}
@@ -577,7 +693,6 @@ export default function CourseDetail() {
           }
         }}
         style={{
-          flex: "1 1 260px",
           display: "flex",
           alignItems: "center",
           gap: 14,
@@ -645,6 +760,26 @@ export default function CourseDetail() {
           </span>
         )}
       </a>
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          style={{
+            alignSelf: "flex-end",
+            padding: "5px 14px",
+            borderRadius: 999,
+            border: `1.5px solid ${color}`,
+            background: "#fff",
+            color,
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          {editLabel}
+        </button>
+      )}
+      </div>
     );
   };
 
@@ -1116,6 +1251,7 @@ export default function CourseDetail() {
                     dbLessons[index]?.quiz_url ??
                     "";
                   const canAccess = isRegistered || userRole === "teacher";
+                  const showForm = isTeacherOfThisCourse && (isEditing || editingLesson === index);
                   const inputStyle = {
                     width: "100%",
                     boxSizing: "border-box",
@@ -1128,7 +1264,9 @@ export default function CourseDetail() {
                   return (
                     <div
                       key={index}
+                      id={`lesson-card-${index}`}
                       style={{
+                        scrollMarginTop: 80,
                         padding: 18,
                         background: "#f8fafc",
                         borderRadius: 16,
@@ -1171,9 +1309,31 @@ export default function CourseDetail() {
                             🗑️ ลบบทนี้
                           </button>
                         )}
+                        {isTeacherOfThisCourse && !isEditing && (
+                          <button
+                            onClick={() =>
+                              editingLesson === index
+                                ? closeLessonEdit(index)
+                                : openLessonEdit(index)
+                            }
+                            title={editingLesson === index ? "ปิดโดยไม่บันทึก" : "แก้ไขบทนี้"}
+                            style={{
+                              background: editingLesson === index ? "#f1f5f9" : "#fff",
+                              color: editingLesson === index ? "#64748b" : courseColor,
+                              border: `1px solid ${editingLesson === index ? "#cbd5e1" : courseColor}`,
+                              padding: "3px 12px",
+                              borderRadius: 8,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {editingLesson === index ? "✕ ปิด" : "✏️ แก้ไข"}
+                          </button>
+                        )}
                       </div>
 
-                      {isEditing && isTeacherOfThisCourse ? (
+                      {showForm ? (
                         <div
                           style={{
                             display: "flex",
@@ -1296,6 +1456,12 @@ export default function CourseDetail() {
                               emptyHint: "คุณครูยังไม่ได้เพิ่มลิงก์ของบทนี้",
                               emptyTitle: "ไม่พบลิงก์",
                               emptyText: "บทนี้ยังไม่มีลิงก์เข้าเรียน",
+                              onEdit: isTeacherOfThisCourse
+                                ? () => handleQuickEditLink(index, "url")
+                                : null,
+                              editLabel: activeLink
+                                ? "✏️ แก้ไขลิงก์เรียน"
+                                : "➕ เพิ่มลิงก์เรียน",
                             })}
                             {renderBigLink({
                               url: activeQuiz,
@@ -1310,6 +1476,12 @@ export default function CourseDetail() {
                               emptyTitle: "ไม่พบข้อสอบ",
                               emptyText:
                                 "บทนี้ยังไม่มีลิงก์แบบทดสอบท้ายบท",
+                              onEdit: isTeacherOfThisCourse
+                                ? () => handleQuickEditLink(index, "quiz_url")
+                                : null,
+                              editLabel: activeQuiz
+                                ? "✏️ แก้ไขแบบทดสอบ"
+                                : "➕ เพิ่มแบบทดสอบ",
                             })}
                           </div>
                         </div>

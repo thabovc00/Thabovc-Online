@@ -29,6 +29,7 @@ const Login = () => {
   
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false); // กดรูปดวงตาเพื่อดู/ซ่อนรหัสผ่าน
   const [isLoading, setIsLoading] = useState(false);
   const [lockRemaining, setLockRemaining] = useState(0);
   const navigate = useNavigate();
@@ -54,6 +55,7 @@ const Login = () => {
     setLoginMode(mode);
     setUsername('');
     setPassword('');
+    setShowPassword(false);
   };
 
   const handleUsernameChange = (e) => {
@@ -261,7 +263,7 @@ const Login = () => {
     }
   };
 
-  const lineUrl  = 'https://line.me/ti/p/~LINE_ID_HERE';
+  const lineUrl  = 'https://line.me/ti/p/uwBNzDfG0e';
   const isLocked = lockRemaining > 0;
   const lockMins = Math.floor(lockRemaining / 60);
   const lockSecs = lockRemaining % 60;
@@ -331,7 +333,26 @@ const Login = () => {
             <label style={styles.label}>รหัสผ่าน</label>
             <div style={styles.inputWrapper}>
               <span style={styles.inputIcon}>🔒</span>
-              <input type="password" placeholder="กรอกรหัสผ่าน" style={styles.input} value={password} onChange={(e) => setPassword(e.target.value)} disabled={isLocked} required />
+              <input type={showPassword ? 'text' : 'password'} placeholder="กรอกรหัสผ่าน" style={styles.input} value={password} onChange={(e) => setPassword(e.target.value)} disabled={isLocked} required />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                title={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                style={styles.eyeBtn}
+              >
+                {showPassword ? (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                ) : (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
             </div>
           </div>
 
@@ -381,6 +402,7 @@ const styles = {
   label:     { display: 'block', marginBottom: '7px', fontSize: '13px', fontWeight: '600', color: '#374151' },
   inputWrapper: { display: 'flex', alignItems: 'center', border: '1.5px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', background: '#f8fafc' },
   inputIcon: { padding: '12px', fontSize: '16px', background: '#f1f5f9', borderRight: '1px solid #e2e8f0' },
+  eyeBtn:    { border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer', padding: '0 12px', height: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   input:     { flex: 1, padding: '12px', border: 'none', outline: 'none', fontSize: '15px', background: 'transparent', fontFamily: "'Kanit', sans-serif", color: '#1e293b' },
   loginBtn:  { background: 'linear-gradient(135deg, #2563eb, #7c3aed)', color: '#fff', padding: '13px', border: 'none', borderRadius: '10px', fontSize: '15px', fontWeight: '600', fontFamily: "'Kanit', sans-serif", marginTop: '4px' },
   divider:   { textAlign: 'center', margin: '16px 0', color: '#cbd5e1', fontSize: '12px' },
