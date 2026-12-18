@@ -10,7 +10,6 @@ const defaultNavItems = [
   { label: "หน้าแรก", path: "/HomePage" },
   { label: "รวมวิชาทั้งหมด", path: "/courses" },
 
-  { label: "ติดต่อ", path: "/ContactPage" },
 ];
 
 const majorTranslations = {

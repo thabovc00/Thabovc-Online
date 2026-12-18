@@ -55,6 +55,16 @@ const COURSE_FIELDS =
 // จำนวนวิชาต่อหน้า (แท็บ "วิชาที่ฉันสอน" / "วิชาที่ฉันเพิ่ม")
 const PAGE_SIZE = 8;
 
+// เรียงวิชาใหม่ล่าสุดขึ้นก่อนด้วยคอลัมน์ created_at
+// ถ้าฐานข้อมูลยังไม่มีคอลัมน์นี้ จะใช้ลำดับเดิมแทน (ไม่ error)
+const newestFirst = async (build) => {
+  const res = await build().order("created_at", { ascending: false });
+  const missing =
+    res.error &&
+    (res.error.code === "42703" || /created_at/i.test(res.error.message || ""));
+  return missing ? build() : res;
+};
+
 const btnStyle = (bg, color, border) => ({
   padding: "6px 11px",
   borderRadius: 8,
@@ -98,6 +108,7 @@ export default function TeacherProfilePage() {
   const [loading, setLoading] = useState(true);
   const [allTeachers, setAllTeachers] = useState(null);
   const [page, setPage] = useState(1);
+  const [pinnedId, setPinnedId] = useState(null); // วิชาที่เพิ่งเพิ่ม ให้ขึ้นบนสุดทันที
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 992);
@@ -170,20 +181,21 @@ export default function TeacherProfilePage() {
         const teachingIds = (teacherData || []).map((item) => item.course_id);
         if (teachingIds.length === 0) return [];
 
-        const { data: coursesData, error: coursesErr } = await supabase
-          .from("courses")
-          .select(COURSE_FIELDS)
-          .in("id", teachingIds);
+        const { data: coursesData, error: coursesErr } = await newestFirst(() =>
+          supabase.from("courses").select(COURSE_FIELDS).in("id", teachingIds)
+        );
         if (coursesErr) throw coursesErr;
         return coursesData || [];
       };
 
       const [teachingRows, createdRes] = await Promise.all([
         fetchTeaching(),
-        supabase
-          .from("courses")
-          .select(COURSE_FIELDS)
-          .eq("created_by", username),
+        newestFirst(() =>
+          supabase
+            .from("courses")
+            .select(COURSE_FIELDS)
+            .eq("created_by", username)
+        ),
       ]);
 
       setTeachingCourses(teachingRows.map(toCard));
@@ -446,6 +458,8 @@ image_position: readImagePosition(),
         showConfirmButton: false,
       });
       setActiveTab("created");
+      setPage(1);
+      setPinnedId(picked.course.id);
       fetchTeacherCourses(teacherInfo.username);
     } catch (err) {
       Swal.fire("เกิดข้อผิดพลาด", err.message, "error");
@@ -720,8 +734,17 @@ image_position: readImagePosition(),
     },
   ];
   const tab = tabs.find((t) => t.key === activeTab);
-  const visibleList =
-    activeTab === "teaching" ? teachingCourses : createdCourses;
+  // วิชาที่เพิ่งเพิ่มขึ้นบนสุดเสมอ (แม้ฐานข้อมูลยังไม่มี created_at)
+  const pinFirst = (list) =>
+    pinnedId
+      ? [
+          ...list.filter((c) => c.id === pinnedId),
+          ...list.filter((c) => c.id !== pinnedId),
+        ]
+      : list;
+  const visibleList = pinFirst(
+    activeTab === "teaching" ? teachingCourses : createdCourses
+  );
 
   // แบ่งหน้า: ถ้าลบวิชาจนหน้าปัจจุบันว่าง จะถอยไปหน้าสุดท้ายที่มีข้อมูลเอง
   const pageCount = Math.max(1, Math.ceil(visibleList.length / PAGE_SIZE));

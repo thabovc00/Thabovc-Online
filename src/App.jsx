@@ -1,8 +1,7 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import CoursesPage from "./CoursesPage";
 import CourseDetail from "./CourseDetail";
 import HomePage from "./HomePage";
-import ContactPage from "./ContactPage";
 import AnnouncementPage from "./AnnouncementPage";
 import ExamMidterm from "./ExamMidterm"; // เพิ่มการนำเข้า ExamMidterm
 import ExamFinal from "./ExamFinal"; // เพิ่มการนำเข้า ExamFinal
@@ -36,7 +35,7 @@ function App() {
         <Route path="/HomePage" element={<HomePage />} /> 
         <Route path="/courses" element={<CoursesPage />} /> {/* มีไว้สำหรับเวลาพิมพ์ /courses ตรงๆ */}
         <Route path="/course/:courseId" element={<CourseDetail />} />
-        <Route path="/ContactPage" element={<ContactPage />} />
+        <Route path="/ContactPage" element={<Navigate to="/" replace />} /> {/* เลิกใช้หน้าติดต่อแล้ว: ลิงก์เก่าพากลับหน้าแรก */}
         <Route path="/AnnouncementPage" element={<AnnouncementPage />} />
         <Route path="/teacher-profile" element={<TeacherProfilePage />} />
         <Route path="/schedule" element={<ScheduleTable />} />
